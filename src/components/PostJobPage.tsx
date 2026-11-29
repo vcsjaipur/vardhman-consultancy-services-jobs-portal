@@ -11,6 +11,7 @@ import {
   MapPin,
   Phone,
   Send,
+  ShieldCheck,
   Sparkles,
   User,
   Users,
@@ -18,8 +19,11 @@ import {
 import { auth } from '../firebase';
 import { CandidateProfile, JobListing } from '../types/portal';
 import {
+  ApiRequestError,
   draftAiJobDescription,
   getStoredToken,
+  normalizeEmailInput,
+  normalizeMobileInput,
   postEmployerJob,
   submitPublicCompanyRequirement,
 } from '../utils/candidateApi';
@@ -30,7 +34,10 @@ import {
 } from '../utils/formDraftStorage';
 import { createJobInFirestore } from '../utils/firestorePortal';
 import { toFriendlyPortalError } from '../utils/jobHelpers';
-import { submitCompanyRequirementToSharedPortal } from '../utils/sharedPortalFirestore';
+import {
+  checkCrossRoleConflictInSharedPortal,
+  submitCompanyRequirementToSharedPortal,
+} from '../utils/sharedPortalFirestore';
 import { PORTAL_BRAND_LOGO_SRC } from './Header';
 
 const POST_JOB_DRAFT_KEY = 'vcs_draft_post_job_v1';
@@ -88,6 +95,7 @@ export function PostJobPage({
   const [jobDescription, setJobDescription] = useState(
     initialDraft?.jobDescription || ''
   );
+  const [employerAttested, setEmployerAttested] = useState(false);
 
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -205,27 +213,27 @@ export function PostJobPage({
     e.preventDefault();
     setError('');
 
+    const cleanPhone = normalizeMobileInput(phone);
+    const cleanEmail = normalizeEmailInput(recruiterEmail);
+
     if (!companyName.trim()) {
-      setError('Company Name is required.');
+      setError('Company / Organization Name is required.');
       return;
     }
     if (!contactPerson.trim()) {
-      setError('Contact Person Name is required.');
+      setError('Authorized Contact Person Name is required.');
       return;
     }
-    if (phone.replace(/\D/g, '').length < 10) {
-      setError('Please enter a valid 10-digit phone number.');
+    if (cleanPhone.length !== 10) {
+      setError('Please enter a valid 10-digit Mobile Number. Both Mobile Number and Official Email ID are mandatory.');
       return;
     }
-    if (
-      recruiterEmail.trim() &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recruiterEmail.trim())
-    ) {
-      setError('Please enter a valid Official Email ID.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid Official Email ID. Both Mobile Number and Official Email ID are mandatory.');
       return;
     }
     if (!city.trim()) {
-      setError('City / Location is required.');
+      setError('City / Job Location is required.');
       return;
     }
     if (!postRequired.trim()) {
@@ -233,11 +241,15 @@ export function PostJobPage({
       return;
     }
     if (!salary) {
-      setError('Please select a Salary range.');
+      setError('Please select a Salary / CTC range.');
       return;
     }
     if (!jobDescription.trim()) {
       setError('Complete Job Description / Requirement is required.');
+      return;
+    }
+    if (!employerAttested) {
+      setError('Please confirm that you represent a genuine corporate organization or authorized hiring entity.');
       return;
     }
 
@@ -246,14 +258,23 @@ export function PostJobPage({
 
     setIsSubmitting(true);
     try {
-      const fullJdDescription = recruiterEmail.trim()
-        ? `${jobDescription.trim()}\n\nOfficial Recruiter Email: ${recruiterEmail.trim()}`
-        : jobDescription.trim();
+      const conflict = await checkCrossRoleConflictInSharedPortal({
+        email: cleanEmail,
+        phone: cleanPhone,
+        targetRole: 'employer',
+      });
+      if (conflict) {
+        setError(conflict.message);
+        return;
+      }
+
+      const fullJdDescription = `${jobDescription.trim()}\n\nOfficial Recruiter Email: ${cleanEmail}\nVerified Mobile: ${cleanPhone}`;
 
       const reqId = await submitCompanyRequirementToSharedPortal({
         companyName: companyName.trim(),
         contactPerson: contactPerson.trim(),
-        phone: phone.trim(),
+        phone: cleanPhone,
+        email: cleanEmail,
         city: city.trim(),
         postRequired: postRequired.trim(),
         salary,
@@ -262,49 +283,76 @@ export function PostJobPage({
       });
 
       if (candidate && getStoredToken()) {
-        void postEmployerJob({
-          id: reqId,
-          company: companyName.trim(),
-          recruiterName: contactPerson.trim(),
-          recruiterEmail: recruiterEmail.trim() || candidate.email,
-          recruiterPhone: phone.trim(),
-          title: postRequired.trim(),
-          designation: postRequired.trim(),
-          location: city.trim(),
-          experience: 'As per JD',
-          salary,
-          jobType: 'Full-Time',
-          skills: postRequired.trim(),
-          description: jobDescription.trim(),
-          lastDateToApply: 'Open Until Filled',
-          openings: openingsNum,
-        }).catch(() =>
-          submitPublicCompanyRequirement({
+        try {
+          await postEmployerJob({
+            id: reqId,
+            company: companyName.trim(),
+            recruiterName: contactPerson.trim(),
+            recruiterEmail: cleanEmail,
+            recruiterPhone: cleanPhone,
+            title: postRequired.trim(),
+            designation: postRequired.trim(),
+            location: city.trim(),
+            experience: 'As per JD',
+            salary,
+            jobType: 'Full-Time',
+            skills: postRequired.trim(),
+            description: jobDescription.trim(),
+            lastDateToApply: 'Open Until Filled',
+            openings: openingsNum,
+            employerAttested: true,
+          });
+        } catch (empApiErr) {
+          if (
+            empApiErr instanceof ApiRequestError &&
+            (empApiErr.code === 'ROLE_CONFLICT' || empApiErr.status === 409)
+          ) {
+            throw empApiErr;
+          }
+          await submitPublicCompanyRequirement({
             id: reqId,
             companyName: companyName.trim(),
             contactPerson: contactPerson.trim(),
-            phone: phone.trim(),
-            email: recruiterEmail.trim() || candidate.email,
+            phone: cleanPhone,
+            email: cleanEmail,
             city: city.trim(),
             postRequired: postRequired.trim(),
             salary,
             vacancyCount: openingsNum,
             jobDescription: jobDescription.trim(),
-          }).catch(() => null)
-        );
+            employerAttested: true,
+          }).catch((pubErr) => {
+            if (
+              pubErr instanceof ApiRequestError &&
+              (pubErr.code === 'ROLE_CONFLICT' || pubErr.status === 409)
+            ) {
+              throw pubErr;
+            }
+            return null;
+          });
+        }
       } else {
-        void submitPublicCompanyRequirement({
+        await submitPublicCompanyRequirement({
           id: reqId,
           companyName: companyName.trim(),
           contactPerson: contactPerson.trim(),
-          phone: phone.trim(),
-          email: recruiterEmail.trim(),
+          phone: cleanPhone,
+          email: cleanEmail,
           city: city.trim(),
           postRequired: postRequired.trim(),
           salary,
           vacancyCount: openingsNum,
           jobDescription: jobDescription.trim(),
-        }).catch(() => null);
+          employerAttested: true,
+        }).catch((pubErr) => {
+          if (
+            pubErr instanceof ApiRequestError &&
+            (pubErr.code === 'ROLE_CONFLICT' || pubErr.status === 409)
+          ) {
+            throw pubErr;
+          }
+          return null;
+        });
       }
 
       let primaryJobSummary: JobListing | null = null;
@@ -314,8 +362,8 @@ export function PostJobPage({
             jobId: reqId,
             company: companyName.trim(),
             recruiterName: contactPerson.trim(),
-            recruiterEmail: recruiterEmail.trim() || candidate?.email || 'hr@company.com',
-            recruiterPhone: phone.trim(),
+            recruiterEmail: cleanEmail,
+            recruiterPhone: cleanPhone,
             title: postRequired.trim(),
             designation: postRequired.trim(),
             location: city.trim(),
@@ -452,6 +500,18 @@ export function PostJobPage({
             </div>
 
             <div className="p-5 sm:p-8">
+              <div className="mb-5 bg-[#063B7A]/6 border border-[#063B7A]/20 rounded-xl p-4 flex items-start gap-3">
+                <ShieldCheck className="w-5 h-5 text-[#0A8E43] shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="text-xs sm:text-sm text-slate-700">
+                  <p className="font-bold text-[#063B7A]">
+                    Verified Corporate Clients &amp; Authorized HR Only
+                  </p>
+                  <p className="mt-0.5 text-slate-600">
+                    Both a valid 10-digit Mobile Number and Official Email ID are mandatory. Candidate emails/mobile numbers cannot be used on the Employer Desk.
+                  </p>
+                </div>
+              </div>
+
               <form onSubmit={handleSubmit} className="space-y-5" noValidate>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
@@ -483,7 +543,7 @@ export function PostJobPage({
                       htmlFor="post-recruiter"
                       className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                     >
-                      Contact Person Name *
+                      Authorized Contact Person *
                     </label>
                     <div className="relative flex items-center">
                       <User
@@ -496,7 +556,7 @@ export function PostJobPage({
                         required
                         value={contactPerson}
                         onChange={(e) => setContactPerson(e.target.value)}
-                        placeholder="Contact person name"
+                        placeholder="HR / Hiring manager name"
                         className="w-full min-h-[46px] pl-10 pr-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-[#0A8E43] focus:outline-none"
                       />
                     </div>
@@ -507,7 +567,7 @@ export function PostJobPage({
                       htmlFor="post-phone"
                       className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                     >
-                      Phone Number *
+                      Mobile Number (10-digit) *
                     </label>
                     <div className="relative flex items-center">
                       <Phone
@@ -517,11 +577,13 @@ export function PostJobPage({
                       <input
                         id="post-phone"
                         type="tel"
+                        inputMode="numeric"
+                        maxLength={18}
                         required
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="10-digit contact number"
-                        className="w-full min-h-[46px] pl-10 pr-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-[#0A8E43] focus:outline-none"
+                        onChange={(e) => setPhone(normalizeMobileInput(e.target.value))}
+                        placeholder="10-digit mobile number"
+                        className="w-full min-h-[46px] pl-10 pr-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-[#0A8E43] focus:outline-none tabular-nums"
                       />
                     </div>
                   </div>
@@ -531,7 +593,7 @@ export function PostJobPage({
                       htmlFor="post-email"
                       className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                     >
-                      Official Email ID (Optional)
+                      Official Email ID *
                     </label>
                     <div className="relative flex items-center">
                       <Mail
@@ -541,6 +603,7 @@ export function PostJobPage({
                       <input
                         id="post-email"
                         type="email"
+                        required
                         value={recruiterEmail}
                         onChange={(e) => setRecruiterEmail(e.target.value)}
                         placeholder="hr@company.com"
@@ -693,6 +756,18 @@ export function PostJobPage({
                     />
                   </div>
                 </div>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={employerAttested}
+                    onChange={(e) => setEmployerAttested(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#0A8E43] cursor-pointer"
+                  />
+                  <span>
+                    I confirm I am an authorized representative of a genuine corporate organization / hospital submitting an authentic vacancy requirement.
+                  </span>
+                </label>
 
                 {error && (
                   <p

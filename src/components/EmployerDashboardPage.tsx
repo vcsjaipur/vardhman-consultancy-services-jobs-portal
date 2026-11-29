@@ -31,15 +31,23 @@ import {
 } from '../types/portal';
 import {
   getStoredToken,
+  normalizeEmailInput,
+  normalizeMobileInput,
   postEmployerJob,
+  setCachedCandidateProfile,
   submitPublicCompanyRequirement,
+  updateCandidateProfile,
 } from '../utils/candidateApi';
 import {
   clearFormDraft,
   loadFormDraft,
   saveFormDraft,
 } from '../utils/formDraftStorage';
-import { createJobInFirestore, JOBS_PER_PAGE } from '../utils/firestorePortal';
+import {
+  createJobInFirestore,
+  JOBS_PER_PAGE,
+  syncUserProfileToFirestore,
+} from '../utils/firestorePortal';
 import { toFriendlyPortalError } from '../utils/jobHelpers';
 import { submitCompanyRequirementToSharedPortal } from '../utils/sharedPortalFirestore';
 import { PORTAL_BRAND_LOGO_SRC } from './Header';
@@ -53,6 +61,7 @@ interface EmployerDashboardPageProps {
   applications?: JobApplication[];
   isLoading: boolean;
   isLoadingApplications?: boolean;
+  onCandidateUpdated?: (candidate: CandidateProfile) => void;
   onPostNewJob: () => void;
   onJobPosted?: (job: JobListing) => void;
   onSelectJob: (jobId: string) => void;
@@ -114,6 +123,7 @@ export function EmployerDashboardPage({
   applications = [],
   isLoading,
   isLoadingApplications = false,
+  onCandidateUpdated,
   onPostNewJob,
   onJobPosted,
   onSelectJob: _onSelectJob,
@@ -158,10 +168,25 @@ export function EmployerDashboardPage({
   const [lastDateToApply, setLastDateToApply] = useState(
     initialDraft?.lastDateToApply || ''
   );
+  const [employerAttested, setEmployerAttested] = useState(false);
+  const [contactPhoneEdit, setContactPhoneEdit] = useState(candidate?.phone || '');
+  const [companyEdit, setCompanyEdit] = useState(candidate?.companyName || '');
+  const [addressEdit, setAddressEdit] = useState(candidate?.fullAddress || '');
+  const [savingContact, setSavingContact] = useState(false);
+  const [contactNotice, setContactNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [latestSubmittedJob, setLatestSubmittedJob] = useState<JobListing | null>(null);
   const [latestDispatches, setLatestDispatches] = useState<EmailDispatchSummary[]>([]);
+
+  useEffect(() => {
+    setContactPhoneEdit(candidate?.phone || '');
+    setCompanyEdit(candidate?.companyName || '');
+    setAddressEdit(candidate?.fullAddress || '');
+  }, [candidate?.id, candidate?.phone, candidate?.companyName, candidate?.fullAddress]);
 
   useEffect(() => {
     if (!showInlineRequirementForm) return;
@@ -275,6 +300,62 @@ export function EmployerDashboardPage({
     );
   }
 
+  const handleSaveEmployerContact = async (e: FormEvent) => {
+    e.preventDefault();
+    setContactNotice(null);
+    const cleanPhone = normalizeMobileInput(contactPhoneEdit);
+    if (cleanPhone.length !== 10) {
+      setContactNotice({
+        type: 'error',
+        text: 'Please enter a valid 10-digit Mobile Number.',
+      });
+      return;
+    }
+    if (!companyEdit.trim()) {
+      setContactNotice({
+        type: 'error',
+        text: 'Company Name is required for Verified Employer access.',
+      });
+      return;
+    }
+    setSavingContact(true);
+    try {
+      let updated: CandidateProfile;
+      try {
+        updated = await updateCandidateProfile({
+          name: candidate.name,
+          email: candidate.email,
+          phone: cleanPhone,
+          city: candidate.city || 'India',
+          experience: candidate.experience || 'Employer',
+          companyName: companyEdit.trim(),
+          fullAddress: addressEdit.trim() || candidate.city || undefined,
+        });
+      } catch {
+        updated = {
+          ...candidate,
+          phone: cleanPhone,
+          companyName: companyEdit.trim(),
+          fullAddress: addressEdit.trim() || candidate.fullAddress,
+        };
+        setCachedCandidateProfile(updated);
+      }
+      void syncUserProfileToFirestore(updated).catch(() => null);
+      onCandidateUpdated?.(updated);
+      setContactNotice({
+        type: 'success',
+        text: 'Verified Employer contact details updated.',
+      });
+    } catch (err) {
+      setContactNotice({
+        type: 'error',
+        text: toFriendlyPortalError(err, 'Unable to update employer details.'),
+      });
+    } finally {
+      setSavingContact(false);
+    }
+  };
+
   const handleOpenPostRequirement = () => {
     setLatestSubmittedJob(null);
     setLatestDispatches([]);
@@ -286,6 +367,17 @@ export function EmployerDashboardPage({
     e.preventDefault();
     setFormError('');
 
+    const cleanPhone = normalizeMobileInput(candidate.phone || contactPhoneEdit);
+    const cleanEmail = normalizeEmailInput(candidate.email);
+
+    if (cleanPhone.length !== 10) {
+      setFormError('A verified 10-digit Mobile Number is mandatory on your Employer profile before posting a requirement.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setFormError('A valid Official Email ID is mandatory before posting a requirement.');
+      return;
+    }
     if (!title.trim()) {
       setFormError('Job Title is required.');
       return;
@@ -318,6 +410,10 @@ export function EmployerDashboardPage({
       setFormError('Last Date To Apply is required.');
       return;
     }
+    if (!employerAttested) {
+      setFormError('Please confirm that this hiring requirement is for a genuine corporate client or authorized organization.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -326,7 +422,8 @@ export function EmployerDashboardPage({
       const reqId = await submitCompanyRequirementToSharedPortal({
         companyName: candidate.companyName || candidate.name,
         contactPerson: candidate.name,
-        phone: candidate.phone || 'Not provided',
+        phone: cleanPhone,
+        email: cleanEmail,
         city: location.trim(),
         postRequired: title.trim(),
         salary,
@@ -368,8 +465,8 @@ export function EmployerDashboardPage({
             id: reqId,
             company: candidate.companyName || candidate.name,
             recruiterName: candidate.name,
-            recruiterEmail: candidate.email,
-            recruiterPhone: candidate.phone || '',
+            recruiterEmail: cleanEmail,
+            recruiterPhone: cleanPhone,
             title: title.trim(),
             designation: designation.trim(),
             location: location.trim(),
@@ -381,6 +478,7 @@ export function EmployerDashboardPage({
             lastDateToApply,
             qualification: qualification.trim() || undefined,
             openings: openingsNum,
+            employerAttested: true,
           });
           dispatches = response.emailDispatches || [];
           dispatchedViaEmployerApi = true;
@@ -394,13 +492,14 @@ export function EmployerDashboardPage({
             id: reqId,
             companyName: candidate.companyName || candidate.name,
             contactPerson: candidate.name,
-            phone: candidate.phone || 'Not provided',
-            email: candidate.email,
+            phone: cleanPhone,
+            email: cleanEmail,
             city: location.trim(),
             postRequired: title.trim(),
             salary,
             vacancyCount: openingsNum,
             jobDescription: description.trim(),
+            employerAttested: true,
           });
           dispatches = publicRes.emailDispatches || [];
         } catch {
@@ -414,8 +513,8 @@ export function EmployerDashboardPage({
             jobId: reqId,
             company: candidate.companyName || candidate.name,
             recruiterName: candidate.name,
-            recruiterEmail: candidate.email,
-            recruiterPhone: candidate.phone || '',
+            recruiterEmail: cleanEmail,
+            recruiterPhone: cleanPhone,
             title: title.trim(),
             designation: designation.trim(),
             location: location.trim(),
@@ -548,40 +647,104 @@ export function EmployerDashboardPage({
             </span>
           </div>
 
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
             <div>
               <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                 <span>Company Name</span>
               </p>
               <p className="mt-0.5 font-semibold text-slate-900">
-                {candidate.companyName || '—'}
+                {candidate.companyName || 'Required'}
               </p>
             </div>
             <div>
               <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
                 <User className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                <span>Contact Person Name</span>
+                <span>Authorized Contact Person</span>
               </p>
               <p className="mt-0.5 font-semibold text-slate-900">{candidate.name}</p>
             </div>
             <div>
               <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
+                <Phone className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                <span>Verified Mobile Number *</span>
+              </p>
+              <p className="mt-0.5 font-semibold text-slate-900 tabular-nums">
+                {normalizeMobileInput(candidate.phone).length === 10
+                  ? candidate.phone
+                  : 'Required — Update below'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                <span>Official Email ID</span>
+                <span>Official Email ID *</span>
               </p>
               <p className="mt-0.5 font-semibold text-slate-900 break-all">{candidate.email}</p>
             </div>
-            <div className="sm:col-span-2 lg:col-span-3">
+            <div className="sm:col-span-2 lg:col-span-4">
               <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                <span>Full Address</span>
+                <span>Registered Office Address</span>
               </p>
               <p className="mt-0.5 font-semibold text-slate-900">
                 {candidate.fullAddress || candidate.city || '—'}
               </p>
             </div>
           </div>
+
+          {(normalizeMobileInput(candidate.phone).length !== 10 || !candidate.companyName) && (
+            <form
+              onSubmit={handleSaveEmployerContact}
+              className="mt-5 p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3"
+              noValidate
+            >
+              <p className="text-xs sm:text-sm font-bold text-[#063B7A]">
+                Complete Mandatory Employer Contact Verification (Required Before Posting Jobs)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  value={companyEdit}
+                  onChange={(e) => setCompanyEdit(e.target.value)}
+                  placeholder="Company / Organization Name *"
+                  className="min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none"
+                />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={18}
+                  value={contactPhoneEdit}
+                  onChange={(e) => setContactPhoneEdit(normalizeMobileInput(e.target.value))}
+                  placeholder="10-digit Mobile Number *"
+                  className="min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none tabular-nums"
+                />
+                <input
+                  type="text"
+                  value={addressEdit}
+                  onChange={(e) => setAddressEdit(e.target.value)}
+                  placeholder="Office Address"
+                  className="min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none"
+                />
+              </div>
+              {contactNotice && (
+                <p
+                  className={`text-xs font-semibold ${
+                    contactNotice.type === 'success' ? 'text-[#0A8E43]' : 'text-red-600'
+                  }`}
+                >
+                  {contactNotice.text}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={savingContact}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0A8E43] hover:bg-[#087537] text-white text-xs font-bold cursor-pointer"
+              >
+                {savingContact ? 'Saving...' : 'Verify & Save Employer Details'}
+              </button>
+            </form>
+          )}
         </section>
 
         {/* Email Dispatch & Submission Confirmation Banner */}
@@ -837,6 +1000,18 @@ export function EmployerDashboardPage({
                   />
                 </div>
               </div>
+
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={employerAttested}
+                  onChange={(e) => setEmployerAttested(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#0A8E43] cursor-pointer"
+                />
+                <span>
+                  I confirm I am an authorized representative of a genuine corporate client / hiring organization submitting a real vacancy mandate.
+                </span>
+              </label>
 
               {formError && (
                 <p

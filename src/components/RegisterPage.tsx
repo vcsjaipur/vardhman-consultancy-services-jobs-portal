@@ -1,6 +1,7 @@
 import { ChangeEvent, DragEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Building2,
   CheckCircle2,
   Eye,
@@ -20,6 +21,7 @@ import { auth, googleProvider } from '../firebase';
 import { CandidateProfile, JobListing, UserRole } from '../types/portal';
 import {
   ApiRequestError,
+  getStoredToken,
   loginWithGoogleToken,
   normalizeEmailInput,
   normalizeMobileInput,
@@ -27,6 +29,8 @@ import {
   registerCandidate,
   setCachedCandidateProfile,
   setStoredToken,
+  updateCandidateProfile,
+  uploadCandidateResume,
 } from '../utils/candidateApi';
 import {
   clearFormDraft,
@@ -41,10 +45,12 @@ import {
 } from '../utils/firestorePortal';
 import { toFriendlyPortalError } from '../utils/jobHelpers';
 import {
+  checkCrossRoleConflictInSharedPortal,
   MAX_SHARED_RESUME_BASE64_CHARS,
   submitCompanyRequirementToSharedPortal,
   syncResumeProfileToSharedCandidates,
 } from '../utils/sharedPortalFirestore';
+import type { PreAttachedResumeFile } from './ApplyJobModal';
 import { PORTAL_BRAND_LOGO_SRC } from './Header';
 
 const REGISTER_DRAFT_KEY = 'vcs_draft_register_v1';
@@ -52,9 +58,11 @@ const REGISTER_DRAFT_KEY = 'vcs_draft_register_v1';
 interface RegisterPageProps {
   defaultRole?: UserRole;
   pendingJobTitle?: string | null;
+  preAttachedResume?: PreAttachedResumeFile | null;
   onSuccess: (candidate: CandidateProfile, initialJob?: JobListing | null) => void;
   onBrowseJobs?: (candidate: CandidateProfile) => void;
-  onGoToLogin: () => void;
+  onGoToBuildResume?: () => void;
+  onGoToLogin: (portalRole?: UserRole) => void;
   onBackHome: () => void;
 }
 
@@ -129,8 +137,10 @@ function evaluatePasswordStrength(pwd: string): {
 export function RegisterPage({
   defaultRole = 'candidate',
   pendingJobTitle,
+  preAttachedResume = null,
   onSuccess,
   onBrowseJobs,
+  onGoToBuildResume,
   onGoToLogin,
   onBackHome,
 }: RegisterPageProps) {
@@ -162,34 +172,56 @@ export function RegisterPage({
   // Job Seeker Resume & Terms
   const [termsAccepted, setTermsAccepted] = useState(true);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
-  const [resumeFile, setResumeFile] = useState<{
-    fileName: string;
-    base64: string;
-    sizeBytes: number;
-  } | null>(null);
+  const [resumeFile, setResumeFile] = useState<PreAttachedResumeFile | null>(
+    preAttachedResume || null
+  );
   const resumeInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Employer Fields
+  // Employer Fields & Corporate Verification
   const [companyName, setCompanyName] = useState(initialDraft?.companyName || '');
   const [fullAddress, setFullAddress] = useState(initialDraft?.fullAddress || '');
   const [currentRequirements, setCurrentRequirements] = useState(
     initialDraft?.currentRequirements || ''
   );
-  const [jdFile, setJdFile] = useState<{
-    fileName: string;
-    base64: string;
-    sizeBytes: number;
-  } | null>(null);
+  const [employerAttested, setEmployerAttested] = useState(false);
+  const [jdFile, setJdFile] = useState<PreAttachedResumeFile | null>(null);
   const jdInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Google Sign-In Step-2 Mandatory Profile Completion State
+  const [pendingGoogleCandidate, setPendingGoogleCandidate] =
+    useState<CandidateProfile | null>(null);
+  const [googlePhone, setGooglePhone] = useState('');
+  const [googleCity, setGoogleCity] = useState('');
+  const [googleCompanyName, setGoogleCompanyName] = useState('');
+  const [googleFullAddress, setGoogleFullAddress] = useState('');
+  const [googleEmployerAttested, setGoogleEmployerAttested] = useState(false);
+  const [googleResumeFile, setGoogleResumeFile] =
+    useState<PreAttachedResumeFile | null>(preAttachedResume || null);
+  const [googleCompletionError, setGoogleCompletionError] = useState('');
+  const googleResumeInputRef = useRef<HTMLInputElement | null>(null);
 
   // Feedback States
   const [submitError, setSubmitError] = useState('');
   const [alreadyRegisteredNotice, setAlreadyRegisteredNotice] = useState('');
+  const [roleConflictNotice, setRoleConflictNotice] = useState<{
+    message: string;
+    existingRole: UserRole;
+  } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     setRole(defaultRole);
+    setRoleConflictNotice(null);
+    setAlreadyRegisteredNotice('');
+    setSubmitError('');
   }, [defaultRole]);
+
+  useEffect(() => {
+    if (preAttachedResume) {
+      setResumeFile(preAttachedResume);
+      setGoogleResumeFile(preAttachedResume);
+    }
+  }, [preAttachedResume]);
 
   useEffect(() => {
     if (createdUser) return;
@@ -217,12 +249,39 @@ export function RegisterPage({
 
   const passwordStrength = evaluatePasswordStrength(password);
 
+  const finalizeGoogleCandidate = async (verifiedProfile: CandidateProfile) => {
+    void syncUserProfileToFirestore(verifiedProfile).catch(() => {});
+    if (
+      verifiedProfile.role === 'candidate' &&
+      normalizeMobileInput(verifiedProfile.phone).length === 10 &&
+      verifiedProfile.resumeFileName
+    ) {
+      void syncResumeProfileToSharedCandidates({
+        name: verifiedProfile.name,
+        email: verifiedProfile.email,
+        phone: normalizeMobileInput(verifiedProfile.phone),
+        city: verifiedProfile.city || 'India',
+        postApplied: verifiedProfile.preferredRole || verifiedProfile.designation || 'Job Seeker',
+        experience: verifiedProfile.experience,
+        qualification: verifiedProfile.qualification,
+        skills: verifiedProfile.keySkills,
+        resumeFileName: verifiedProfile.resumeFileName,
+        resumeBase64: '',
+      }).catch(() => null);
+    }
+    clearFormDraft(REGISTER_DRAFT_KEY);
+    onSuccess(verifiedProfile);
+  };
+
   const handleGoogleContinue = async () => {
     setSubmitError('');
     setAlreadyRegisteredNotice('');
+    setRoleConflictNotice(null);
     setIsSubmitting(true);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      const googleEmail = normalizeEmailInput(cred.user.email || '');
+
       let candidate: CandidateProfile | null = null;
       try {
         const idToken = await cred.user.getIdToken();
@@ -230,11 +289,33 @@ export function RegisterPage({
         candidate = res.candidate;
       } catch (backendErr) {
         if (
+          backendErr instanceof ApiRequestError &&
+          (backendErr.code === 'ROLE_CONFLICT' || backendErr.status === 409)
+        ) {
+          throw backendErr;
+        }
+        if (
           cred.user.emailVerified &&
           (backendErr instanceof ApiRequestError
-            ? backendErr.code === 'BACKEND_UNAVAILABLE' || backendErr.status >= 500 || backendErr.status === 404 || backendErr.status === 405
+            ? backendErr.code === 'BACKEND_UNAVAILABLE' ||
+              backendErr.status >= 500 ||
+              backendErr.status === 404 ||
+              backendErr.status === 405
             : true)
         ) {
+          const conflict = await checkCrossRoleConflictInSharedPortal({
+            email: googleEmail,
+            targetRole: role,
+          });
+          if (conflict && googleEmail !== 'cvforvcs@gmail.com') {
+            setStoredToken(null);
+            await signOut(auth).catch(() => {});
+            setRoleConflictNotice({
+              message: conflict.message,
+              existingRole: conflict.existingRole,
+            });
+            return;
+          }
           candidate = await resolveGoogleUserProfileFromFirestore(cred.user, role);
           setStoredToken(`static_google_${candidate.id}`);
           setCachedCandidateProfile(candidate);
@@ -254,39 +335,233 @@ export function RegisterPage({
       if (role === 'employer' && candidate.role !== 'employer') {
         setStoredToken(null);
         await signOut(auth).catch(() => {});
-        setSubmitError('This account is registered as a Candidate. Please use Candidate Login.');
+        setRoleConflictNotice({
+          message:
+            'This email is already registered as a Job Seeker / Candidate. Same email or mobile number cannot register in both portals.',
+          existingRole: candidate.role,
+        });
         return;
       }
       if (role === 'candidate' && candidate.role !== 'candidate') {
         setStoredToken(null);
         await signOut(auth).catch(() => {});
-        setSubmitError('Please use your authorized login portal for this account.');
+        setRoleConflictNotice({
+          message:
+            'This email is already registered under another portal. Please sign in with your registered Employer / Admin portal.',
+          existingRole: candidate.role,
+        });
         return;
       }
-      void syncUserProfileToFirestore(candidate).catch(() => {});
-      if (candidate.role === 'candidate') {
-        void syncResumeProfileToSharedCandidates({
-          name: candidate.name,
-          email: candidate.email,
-          phone: candidate.phone || 'Not provided',
-          city: candidate.city || 'India',
-          postApplied: candidate.preferredRole || candidate.designation || 'Job Seeker',
-          experience: candidate.experience,
-          qualification: candidate.qualification,
-          skills: candidate.keySkills,
-          resumeFileName: candidate.resumeFileName || 'google_profile.pdf',
-          resumeBase64: '',
-        }).catch(() => null);
+
+      // Check if mandatory details are missing for non-admin Google sign-in
+      const hasValidPhone = normalizeMobileInput(candidate.phone).length === 10;
+      const hasResume = Boolean(candidate.resumeFileName);
+      const hasEmployerOrg = Boolean(candidate.companyName && candidate.fullAddress);
+
+      if (candidate.role === 'candidate' && hasValidPhone && !hasResume && preAttachedResume) {
+        try {
+          const token = getStoredToken();
+          let updated = candidate;
+          if (token && !token.startsWith('static_')) {
+            updated = await uploadCandidateResume(
+              preAttachedResume.fileName,
+              preAttachedResume.base64
+            );
+          } else {
+            updated = {
+              ...candidate,
+              resumeId: candidate.resumeId || candidate.id,
+              resumeFileName: preAttachedResume.fileName,
+              resumeUpdatedAt: new Date().toISOString(),
+            };
+            setCachedCandidateProfile(updated);
+          }
+          await finalizeGoogleCandidate(updated);
+          return;
+        } catch {
+          // Fallback to manual Step 2 verification screen
+        }
       }
-      clearFormDraft(REGISTER_DRAFT_KEY);
-      onSuccess(candidate);
+
+      if (
+        candidate.role !== 'admin' &&
+        (!hasValidPhone ||
+          (candidate.role === 'candidate' && !hasResume) ||
+          (candidate.role === 'employer' && !hasEmployerOrg))
+      ) {
+        setGooglePhone(normalizeMobileInput(candidate.phone) || normalizeMobileInput(phone));
+        setGoogleCity(candidate.city || city || '');
+        setGoogleCompanyName(candidate.companyName || companyName || '');
+        setGoogleFullAddress(candidate.fullAddress || fullAddress || '');
+        setGoogleEmployerAttested(false);
+        setGoogleResumeFile(preAttachedResume || null);
+        setGoogleCompletionError('');
+        setPendingGoogleCandidate(candidate);
+        return;
+      }
+
+      await finalizeGoogleCandidate(candidate);
     } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        (err.code === 'ROLE_CONFLICT' || err.status === 409)
+      ) {
+        setStoredToken(null);
+        await signOut(auth).catch(() => {});
+        setRoleConflictNotice({
+          message: err.message,
+          existingRole:
+            err.existingRole || (role === 'employer' ? 'candidate' : 'employer'),
+        });
+        return;
+      }
       const msg = err instanceof Error ? err.message : '';
       if (msg.toLowerCase().includes('popup-closed-by-user')) {
         setSubmitError('Sign-in was cancelled. Please try again.');
       } else {
         setSubmitError(toFriendlyPortalError(err, 'Something went wrong, please try again.'));
       }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCompleteGoogleVerification = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pendingGoogleCandidate) return;
+    setGoogleCompletionError('');
+
+    const cleanPhone = normalizeMobileInput(googlePhone);
+    const cleanEmail = normalizeEmailInput(pendingGoogleCandidate.email);
+    const cleanCity = googleCity.trim() || pendingGoogleCandidate.city || 'India';
+
+    if (cleanPhone.length !== 10) {
+      setGoogleCompletionError(
+        'Please enter a valid 10-digit Mobile Number. Both Mobile Number and Email ID are mandatory.'
+      );
+      return;
+    }
+
+    if (pendingGoogleCandidate.role === 'employer') {
+      if (!googleCompanyName.trim()) {
+        setGoogleCompletionError('Company / Organization Name is mandatory.');
+        return;
+      }
+      if (!googleFullAddress.trim()) {
+        setGoogleCompletionError('Registered Office Address is mandatory.');
+        return;
+      }
+      if (!googleEmployerAttested) {
+        setGoogleCompletionError(
+          'Please confirm you are an authorized representative of a genuine corporate client.'
+        );
+        return;
+      }
+    } else if (!pendingGoogleCandidate.resumeFileName && !googleResumeFile) {
+      setGoogleCompletionError(
+        'Please upload your Resume or click "Build Your Resume & Continue" before submitting.'
+      );
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const conflict = await checkCrossRoleConflictInSharedPortal({
+        email: cleanEmail,
+        phone: cleanPhone,
+        targetRole: pendingGoogleCandidate.role,
+      });
+      if (conflict) {
+        setGoogleCompletionError(conflict.message);
+        return;
+      }
+
+      const token = getStoredToken();
+      let updatedProfile: CandidateProfile = {
+        ...pendingGoogleCandidate,
+        phone: cleanPhone,
+        city: cleanCity,
+        companyName:
+          pendingGoogleCandidate.role === 'employer'
+            ? googleCompanyName.trim()
+            : pendingGoogleCandidate.companyName,
+        fullAddress:
+          pendingGoogleCandidate.role === 'employer'
+            ? googleFullAddress.trim()
+            : pendingGoogleCandidate.fullAddress,
+      };
+
+      if (token && !token.startsWith('static_')) {
+        updatedProfile = await updateCandidateProfile({
+          name: pendingGoogleCandidate.name,
+          email: cleanEmail,
+          phone: cleanPhone,
+          city: cleanCity,
+          experience:
+            pendingGoogleCandidate.experience ||
+            (pendingGoogleCandidate.role === 'employer' ? 'Employer' : 'Fresher'),
+          companyName:
+            pendingGoogleCandidate.role === 'employer'
+              ? googleCompanyName.trim()
+              : undefined,
+          fullAddress:
+            pendingGoogleCandidate.role === 'employer'
+              ? googleFullAddress.trim()
+              : undefined,
+        });
+        if (pendingGoogleCandidate.role === 'candidate' && googleResumeFile) {
+          updatedProfile = await uploadCandidateResume(
+            googleResumeFile.fileName,
+            googleResumeFile.base64
+          );
+        }
+      } else {
+        if (pendingGoogleCandidate.role === 'candidate' && googleResumeFile) {
+          updatedProfile = {
+            ...updatedProfile,
+            resumeId: updatedProfile.resumeId || updatedProfile.id,
+            resumeFileName: googleResumeFile.fileName,
+            resumeUpdatedAt: new Date().toISOString(),
+          };
+        }
+        setCachedCandidateProfile(updatedProfile);
+      }
+
+      if (pendingGoogleCandidate.role === 'employer') {
+        void submitCompanyRequirementToSharedPortal({
+          companyName: googleCompanyName.trim(),
+          contactPerson: updatedProfile.name,
+          phone: cleanPhone,
+          email: cleanEmail,
+          city: cleanCity,
+          postRequired: `${googleCompanyName.trim()} — Employer Registration`,
+          salary: 'Negotiable',
+          vacancyCount: 1,
+          jobDescription: `Verified Employer Registration\nOfficial Email: ${cleanEmail}\nMobile Number: ${cleanPhone}\nAddress: ${googleFullAddress.trim()}`,
+        }).catch(() => null);
+      } else if (googleResumeFile) {
+        void syncResumeProfileToSharedCandidates({
+          name: updatedProfile.name,
+          email: cleanEmail,
+          phone: cleanPhone,
+          city: cleanCity,
+          postApplied: updatedProfile.preferredRole || 'Job Seeker',
+          experience: updatedProfile.experience,
+          resumeFileName: googleResumeFile.fileName,
+          resumeBase64:
+            googleResumeFile.base64.length <= MAX_SHARED_RESUME_BASE64_CHARS
+              ? googleResumeFile.base64
+              : '',
+          termsAccepted: true,
+        }).catch(() => null);
+      }
+
+      setPendingGoogleCandidate(null);
+      await finalizeGoogleCandidate(updatedProfile);
+    } catch (err) {
+      setGoogleCompletionError(
+        toFriendlyPortalError(err, 'Unable to save mandatory details.')
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -345,6 +620,7 @@ export function RegisterPage({
     e.preventDefault();
     setSubmitError('');
     setAlreadyRegisteredNotice('');
+    setRoleConflictNotice(null);
 
     const cleanName = fullName.trim();
     const cleanPhone = normalizeMobileInput(phone);
@@ -355,11 +631,11 @@ export function RegisterPage({
       return;
     }
     if (cleanPhone.length !== 10) {
-      setSubmitError('Please enter a valid 10-digit Mobile Number.');
+      setSubmitError('Please enter a valid 10-digit Mobile Number. Both Mobile Number and Email ID are mandatory.');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setSubmitError('Please enter a valid Email ID.');
+      setSubmitError('Please enter a valid Email ID. Both Mobile Number and Email ID are mandatory.');
       return;
     }
     if (password.length < 6) {
@@ -371,7 +647,9 @@ export function RegisterPage({
       return;
     }
     if (!resumeFile) {
-      setSubmitError('Please upload your Resume (PDF, DOC, or DOCX) to complete registration.');
+      setSubmitError(
+        'Cannot complete registration without a Resume. Upload your PDF/DOC/DOCX resume or build one now.'
+      );
       return;
     }
     if (!termsAccepted) {
@@ -414,6 +692,18 @@ export function RegisterPage({
       } catch (apiErr) {
         if (!(apiErr instanceof ApiRequestError && apiErr.code === 'BACKEND_UNAVAILABLE')) {
           throw apiErr;
+        }
+        const conflict = await checkCrossRoleConflictInSharedPortal({
+          email: cleanEmail,
+          phone: cleanPhone,
+          targetRole: 'candidate',
+        });
+        if (conflict) {
+          setRoleConflictNotice({
+            message: conflict.message,
+            existingRole: conflict.existingRole,
+          });
+          return;
         }
         const candId = await syncResumeProfileToSharedCandidates({
           name: cleanName,
@@ -470,6 +760,14 @@ export function RegisterPage({
     } catch (err) {
       if (
         err instanceof ApiRequestError &&
+        (err.code === 'ROLE_CONFLICT' || (err.status === 409 && err.existingRole))
+      ) {
+        setRoleConflictNotice({
+          message: err.message,
+          existingRole: err.existingRole || 'employer',
+        });
+      } else if (
+        err instanceof ApiRequestError &&
         (err.status === 409 || err.code === 'ALREADY_REGISTERED')
       ) {
         setAlreadyRegisteredNotice(
@@ -490,25 +788,34 @@ export function RegisterPage({
     e.preventDefault();
     setSubmitError('');
     setAlreadyRegisteredNotice('');
+    setRoleConflictNotice(null);
 
     const cleanEmail = normalizeEmailInput(email);
     const cleanPhone = normalizeMobileInput(phone);
 
     if (role === 'employer') {
       if (!companyName.trim()) {
-        setSubmitError('Company Name is required.');
+        setSubmitError('Company / Organization Name is required.');
         return;
       }
       if (!fullAddress.trim()) {
-        setSubmitError('Full Address is required.');
+        setSubmitError('Registered Office Address is required.');
         return;
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-        setSubmitError('Please enter a valid Official Email ID.');
+        setSubmitError(
+          'Please enter a valid Official Email ID. Both Official Email ID and 10-digit Mobile Number are mandatory.'
+        );
+        return;
+      }
+      if (cleanPhone.length !== 10) {
+        setSubmitError(
+          'Please enter a valid 10-digit Mobile Number. Both Official Email ID and 10-digit Mobile Number are mandatory.'
+        );
         return;
       }
       if (!fullName.trim()) {
-        setSubmitError('Contact Person Name is required.');
+        setSubmitError('Authorized Contact Person Name is required.');
         return;
       }
       if (password.length < 6) {
@@ -517,6 +824,12 @@ export function RegisterPage({
       }
       if (pin.trim() && !/^\d{4}$/.test(pin.trim())) {
         setSubmitError('Quick Login PIN must be 4 numeric digits (or leave blank).');
+        return;
+      }
+      if (!employerAttested) {
+        setSubmitError(
+          'Please confirm you represent a genuine corporate organization or authorized hiring entity.'
+        );
         return;
       }
     } else {
@@ -553,7 +866,7 @@ export function RegisterPage({
           role,
           name: fullName.trim(),
           email: cleanEmail,
-          phone: role === 'admin' ? cleanPhone : undefined,
+          phone: cleanPhone,
           password,
           pin: pin.trim() || undefined,
           city: city.trim() || undefined,
@@ -565,6 +878,7 @@ export function RegisterPage({
               : undefined,
           jdFileName: role === 'employer' && jdFile ? jdFile.fileName : undefined,
           jdBase64: role === 'employer' && jdFile ? jdFile.base64 : undefined,
+          employerAttested: role === 'employer' ? true : undefined,
         });
         registeredUser = res.candidate;
         initialJob = res.initialJob || null;
@@ -577,11 +891,25 @@ export function RegisterPage({
           return;
         }
 
+        const conflict = await checkCrossRoleConflictInSharedPortal({
+          email: cleanEmail,
+          phone: cleanPhone,
+          targetRole: 'employer',
+        });
+        if (conflict) {
+          setRoleConflictNotice({
+            message: conflict.message,
+            existingRole: conflict.existingRole,
+          });
+          return;
+        }
+
         const jdBody = [
           currentRequirements.trim() ||
             'Employer registered on portal (Detailed JD pending)',
           jdFile ? `Attached JD File: ${jdFile.fileName}` : '',
           `Official Email: ${cleanEmail}`,
+          `Verified Mobile: ${cleanPhone}`,
           `Address: ${fullAddress.trim()}`,
         ]
           .filter(Boolean)
@@ -590,7 +918,8 @@ export function RegisterPage({
         const reqId = await submitCompanyRequirementToSharedPortal({
           companyName: companyName.trim(),
           contactPerson: fullName.trim(),
-          phone: cleanPhone || cleanEmail,
+          phone: cleanPhone,
+          email: cleanEmail,
           city: city.trim() || fullAddress.trim() || 'Pan India',
           postRequired: `${companyName.trim()} — Employer Registration`,
           salary: 'Negotiable',
@@ -606,6 +935,7 @@ export function RegisterPage({
           email: cleanEmail,
           phone: cleanPhone,
           city: city.trim() || fullAddress.trim() || 'India',
+          fullAddress: fullAddress.trim(),
           experience: 'Employer',
           companyName: companyName.trim(),
           resumeId: null,
@@ -649,7 +979,7 @@ export function RegisterPage({
             company: initialJob.company,
             recruiterName: initialJob.recruiterName || fullName.trim(),
             recruiterEmail: initialJob.recruiterEmail || cleanEmail,
-            recruiterPhone: initialJob.recruiterPhone || '',
+            recruiterPhone: initialJob.recruiterPhone || cleanPhone,
             title: initialJob.title,
             designation: initialJob.designation,
             location: initialJob.location,
@@ -674,6 +1004,7 @@ export function RegisterPage({
             'Employer registered on portal (Detailed JD pending)',
           jdFile ? `Attached JD File: ${jdFile.fileName}` : '',
           `Official Email: ${cleanEmail}`,
+          `Verified Mobile: ${cleanPhone}`,
           `Address: ${fullAddress.trim()}`,
         ]
           .filter(Boolean)
@@ -682,7 +1013,8 @@ export function RegisterPage({
         void submitCompanyRequirementToSharedPortal({
           companyName: companyName.trim(),
           contactPerson: fullName.trim(),
-          phone: cleanPhone || cleanEmail,
+          phone: cleanPhone,
+          email: cleanEmail,
           city: city.trim() || fullAddress.trim() || 'Pan India',
           postRequired:
             initialJob?.title || `${companyName.trim()} — Employer Registration`,
@@ -696,6 +1028,14 @@ export function RegisterPage({
       onSuccess(registeredUser, syncedInitialJob);
     } catch (err) {
       if (
+        err instanceof ApiRequestError &&
+        (err.code === 'ROLE_CONFLICT' || (err.status === 409 && err.existingRole))
+      ) {
+        setRoleConflictNotice({
+          message: err.message,
+          existingRole: err.existingRole || 'candidate',
+        });
+      } else if (
         err instanceof ApiRequestError &&
         (err.status === 409 || err.code === 'ALREADY_REGISTERED')
       ) {
@@ -832,10 +1172,10 @@ export function RegisterPage({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <p className="text-xs sm:text-sm font-bold text-[#F58220]">
                 {role === 'employer'
-                  ? 'JobsNia.com · Employer Portal'
+                  ? 'JobsNia.com · Verified Corporate Employers Only'
                   : role === 'admin'
                     ? 'JobsNia.com · Authorized Owner Portal'
-                    : 'Join 100% FREE — Our Services Is 100% FREE'}
+                    : '100% Free for Job Seekers · Verified Recruiters'}
               </p>
               <p className="text-xs text-slate-200 whitespace-nowrap">
                 info@vardhmanconsultancy.com
@@ -843,24 +1183,224 @@ export function RegisterPage({
             </div>
 
             <h1 className="mt-1.5 font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-              {role === 'employer'
-                ? 'Employer Registration'
-                : role === 'admin'
-                  ? 'Admin Registration'
-                  : 'Job Seeker Registration'}
+              {pendingGoogleCandidate
+                ? 'Complete Mandatory Account Verification'
+                : role === 'employer'
+                  ? 'Employer Registration'
+                  : role === 'admin'
+                    ? 'Admin Registration'
+                    : 'Job Seeker Registration'}
             </h1>
             <p className="mt-1.5 text-sm text-slate-200 leading-relaxed">
-              {pendingJobTitle
-                ? `Register with your Resume to apply for "${pendingJobTitle}" and track your applications.`
-                : role === 'employer'
-                  ? 'Register your company and submit your current hiring requirements or JD directly to our recruitment desk.'
-                  : role === 'admin'
-                    ? 'Authorized Owner Only — Register an administrator account.'
-                    : 'Create your account with Name, Mobile Number, Email ID, and Resume in seconds.'}
+              {pendingGoogleCandidate
+                ? 'Just one final step — enter your mandatory contact details so recruiters or VCS coordinators can verify your account.'
+                : pendingJobTitle
+                  ? `Register with your Mobile Number, Email ID, and Resume to apply for "${pendingJobTitle}".`
+                  : role === 'employer'
+                    ? 'For verified corporate organizations and authorized HR teams only. Both Official Email ID and 10-digit Mobile Number are required.'
+                    : role === 'admin'
+                      ? 'Authorized Owner Only — Register an administrator account.'
+                      : 'Create your free account with Full Name, 10-digit Mobile Number, Email ID, and Resume.'}
             </p>
           </div>
 
           <div className="p-5 sm:p-8">
+            {pendingGoogleCandidate ? (
+              <form
+                onSubmit={handleCompleteGoogleVerification}
+                className="space-y-4"
+                noValidate
+              >
+                <div className="bg-[#063B7A]/6 border border-[#063B7A]/20 rounded-xl p-4 text-xs sm:text-sm text-slate-700">
+                  <p className="font-bold text-[#063B7A]">
+                    Signed in via Google as {pendingGoogleCandidate.email}
+                  </p>
+                  <p className="mt-0.5 text-slate-600">
+                    Complete the mandatory fields below to activate your{' '}
+                    {pendingGoogleCandidate.role === 'employer' ? 'Employer' : 'Candidate'} account.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="google-step-phone"
+                      className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                    >
+                      Mobile Number (10-digit) *
+                    </label>
+                    <input
+                      id="google-step-phone"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={18}
+                      required
+                      value={googlePhone}
+                      onChange={(e) => setGooglePhone(normalizeMobileInput(e.target.value))}
+                      placeholder="10-digit mobile number"
+                      className="w-full min-h-[46px] px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-[#0A8E43] focus:outline-none tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="google-step-city"
+                      className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                    >
+                      Current City
+                    </label>
+                    <input
+                      id="google-step-city"
+                      type="text"
+                      value={googleCity}
+                      onChange={(e) => setGoogleCity(e.target.value)}
+                      placeholder="e.g. Jaipur, Delhi, Mumbai"
+                      className="w-full min-h-[46px] px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-[#0A8E43] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {pendingGoogleCandidate.role === 'employer' ? (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="google-emp-company"
+                        className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                      >
+                        Company / Organization Name *
+                      </label>
+                      <input
+                        id="google-emp-company"
+                        type="text"
+                        required
+                        value={googleCompanyName}
+                        onChange={(e) => setGoogleCompanyName(e.target.value)}
+                        placeholder="Enter registered company name"
+                        className="w-full min-h-[46px] px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-[#0A8E43] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="google-emp-address"
+                        className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                      >
+                        Registered Office Address *
+                      </label>
+                      <textarea
+                        id="google-emp-address"
+                        rows={2}
+                        required
+                        value={googleFullAddress}
+                        onChange={(e) => setGoogleFullAddress(e.target.value)}
+                        placeholder="Enter complete office address"
+                        className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-[#0A8E43] focus:outline-none"
+                      />
+                    </div>
+                    <label className="flex items-start gap-2.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={googleEmployerAttested}
+                        onChange={(e) => setGoogleEmployerAttested(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#0A8E43] cursor-pointer"
+                      />
+                      <span>
+                        I confirm I am an authorized HR or hiring representative of a genuine corporate organization.
+                      </span>
+                    </label>
+                  </>
+                ) : (
+                  <div className="space-y-3">
+                    <label className="block text-xs font-semibold text-[#063B7A]">
+                      Upload Resume (PDF, DOC, DOCX) *
+                    </label>
+                    {googleResumeFile ? (
+                      <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-[#0A8E43] bg-[#0A8E43]/8">
+                        <span className="text-sm font-semibold text-[#063B7A] truncate">
+                          {googleResumeFile.fileName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setGoogleResumeFile(null)}
+                          className="text-xs font-semibold text-red-600 cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <label
+                          htmlFor="google-cand-resume"
+                          className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-50 hover:bg-white border border-slate-300 text-xs sm:text-sm font-semibold text-[#063B7A] inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          <Upload className="w-4 h-4 text-[#0A8E43]" />
+                          <span>Upload Resume File</span>
+                        </label>
+                        {onGoToBuildResume && (
+                          <button
+                            type="button"
+                            onClick={onGoToBuildResume}
+                            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#063B7A] hover:bg-[#042A58] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <span>Don&apos;t have one? Build Your Resume</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <input
+                      ref={googleResumeInputRef}
+                      id="google-cand-resume"
+                      type="file"
+                      accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          const parsed = await readResumeFileAsBase64(f);
+                          setGoogleResumeFile(parsed);
+                          setGoogleCompletionError('');
+                        } catch (err) {
+                          setGoogleCompletionError(
+                            err instanceof Error ? err.message : 'Invalid file.'
+                          );
+                        }
+                      }}
+                      className="sr-only"
+                    />
+                  </div>
+                )}
+
+                {googleCompletionError && (
+                  <p
+                    className="text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3"
+                    role="alert"
+                  >
+                    {googleCompletionError}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="flex-1 min-h-[46px] px-6 py-2.5 rounded-xl bg-[#0A8E43] hover:bg-[#087537] text-white text-sm font-bold cursor-pointer"
+                  >
+                    {isSubmitting ? 'Saving & Completing...' : 'Complete Verification & Submit'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingGoogleCandidate(null);
+                      setStoredToken(null);
+                      void signOut(auth).catch(() => {});
+                    }}
+                    className="min-h-[46px] px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
             <div className="mb-6">
               <button
                 type="button"
@@ -900,6 +1440,19 @@ export function RegisterPage({
             {role !== 'candidate' ? (
               /* EMPLOYER & ADMIN REGISTRATION */
               <form onSubmit={handleEmployerOrAdminSubmit} className="space-y-4" noValidate>
+                {role === 'employer' && (
+                  <div className="bg-[#063B7A]/6 border border-[#063B7A]/20 rounded-xl p-4 flex items-start gap-3">
+                    <ShieldCheck className="w-5 h-5 text-[#0A8E43] shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="text-xs sm:text-sm text-slate-700">
+                      <p className="font-bold text-[#063B7A]">
+                        Verified Corporate Clients &amp; Authorized HR Only
+                      </p>
+                      <p className="mt-0.5 text-slate-600">
+                        Only legitimate corporate organizations, hospitals, and companies may register as Employers. Both a valid Official Email ID and 10-digit Mobile Number are mandatory. Candidate emails/mobile numbers cannot register as Employers.
+                      </p>
+                    </div>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {role === 'employer' && (
                     <div className="sm:col-span-2">
@@ -1002,34 +1555,35 @@ export function RegisterPage({
                     </div>
                   </div>
 
-                  {role === 'admin' && (
-                    <div className="sm:col-span-2">
-                      <label
-                        htmlFor="reg-ea-phone"
-                        className="block text-xs font-semibold text-[#063B7A] mb-1.5"
-                      >
-                        Mobile Number *
-                      </label>
-                      <div className="relative flex items-center">
-                        <Phone
-                          className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
-                          aria-hidden="true"
-                        />
-                        <input
-                          id="reg-ea-phone"
-                          type="tel"
-                          maxLength={18}
-                          value={phone}
-                          onChange={(e) => {
-                            setPhone(normalizeMobileInput(e.target.value));
-                            setAlreadyRegisteredNotice('');
-                          }}
-                          placeholder="10-digit contact number"
-                          className="w-full min-h-[46px] pl-10 pr-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-[#063B7A] focus:outline-none tabular-nums"
-                        />
-                      </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="reg-ea-phone"
+                      className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                    >
+                      Mobile Number (10-digit) *
+                    </label>
+                    <div className="relative flex items-center">
+                      <Phone
+                        className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="reg-ea-phone"
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={18}
+                        required
+                        value={phone}
+                        onChange={(e) => {
+                          setPhone(normalizeMobileInput(e.target.value));
+                          setAlreadyRegisteredNotice('');
+                          setRoleConflictNotice(null);
+                        }}
+                        placeholder="10-digit contact mobile number"
+                        className="w-full min-h-[46px] pl-10 pr-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-[#063B7A] focus:outline-none tabular-nums"
+                      />
                     </div>
-                  )}
+                  </div>
 
                   <div>
                     <label
@@ -1169,22 +1723,57 @@ export function RegisterPage({
                   )}
                 </div>
 
-                {alreadyRegisteredNotice && (
+                {role === 'employer' && (
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={employerAttested}
+                      onChange={(e) => setEmployerAttested(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#0A8E43] cursor-pointer"
+                    />
+                    <span>
+                      I confirm I am an authorized HR or company representative registering a verified corporate hiring organization (not a candidate profile).
+                    </span>
+                  </label>
+                )}
+
+                {roleConflictNotice && (
+                  <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-2.5">
+                    <p className="text-xs sm:text-sm font-semibold text-red-700">
+                      {roleConflictNotice.message}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onGoToLogin(roleConflictNotice.existingRole)}
+                      className="w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl bg-[#063B7A] hover:bg-[#042A58] text-white text-xs sm:text-sm font-semibold cursor-pointer"
+                    >
+                      Go to{' '}
+                      {roleConflictNotice.existingRole === 'candidate'
+                        ? 'Candidate'
+                        : roleConflictNotice.existingRole === 'employer'
+                          ? 'Employer'
+                          : 'Admin'}{' '}
+                      Login →
+                    </button>
+                  </div>
+                )}
+
+                {alreadyRegisteredNotice && !roleConflictNotice && (
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2.5">
                     <p className="text-xs sm:text-sm font-semibold text-slate-800">
                       {alreadyRegisteredNotice}
                     </p>
                     <button
                       type="button"
-                      onClick={onGoToLogin}
+                      onClick={() => onGoToLogin(role)}
                       className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0A8E43] hover:bg-[#087537] text-white text-sm font-semibold shadow-sm cursor-pointer"
                     >
-                      Login Now - You are already registered
+                      Login Now — Account Already Exists
                     </button>
                   </div>
                 )}
 
-                {submitError && !alreadyRegisteredNotice && (
+                {submitError && !alreadyRegisteredNotice && !roleConflictNotice && (
                   <p
                     className="text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3"
                     role="alert"
@@ -1209,7 +1798,7 @@ export function RegisterPage({
                     Already registered?{' '}
                     <button
                       type="button"
-                      onClick={onGoToLogin}
+                      onClick={() => onGoToLogin(role)}
                       className="font-semibold text-[#063B7A] hover:text-[#0A8E43] underline cursor-pointer"
                     >
                       {role === 'employer' ? 'Employer Login' : 'Admin Login'}
@@ -1491,6 +2080,22 @@ export function RegisterPage({
                     onChange={handleResumeFileChange}
                     className="sr-only"
                   />
+
+                  {!resumeFile && onGoToBuildResume && (
+                    <div className="mt-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl bg-[#063B7A]/6 border border-[#063B7A]/20 px-4 py-3">
+                      <p className="text-xs font-medium text-slate-700">
+                        Don&apos;t have a resume file ready? Build your professional PDF resume in 2 minutes and submit.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={onGoToBuildResume}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#063B7A] hover:bg-[#042A58] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      >
+                        <span>Build Your Resume &amp; Submit</span>
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Inline Terms & 100% Free Commitment */}
@@ -1511,32 +2116,63 @@ export function RegisterPage({
                       Terms &amp; Conditions
                     </a>{' '}
                     of Vardhman Consultancy Services.{' '}
-                    <strong className="text-[#0A8E43]">Our Services Is 100% FREE.</strong>
+                    <strong className="text-[#0A8E43]">100% Free for Job Seekers.</strong>
                   </span>
                 </label>
 
-                {alreadyRegisteredNotice && (
+                {roleConflictNotice && (
+                  <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-2.5">
+                    <p className="text-xs sm:text-sm font-semibold text-red-700">
+                      {roleConflictNotice.message}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onGoToLogin(roleConflictNotice.existingRole)}
+                      className="w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl bg-[#063B7A] hover:bg-[#042A58] text-white text-xs sm:text-sm font-semibold cursor-pointer"
+                    >
+                      Go to{' '}
+                      {roleConflictNotice.existingRole === 'employer'
+                        ? 'Employer'
+                        : roleConflictNotice.existingRole === 'admin'
+                          ? 'Admin'
+                          : 'Candidate'}{' '}
+                      Login →
+                    </button>
+                  </div>
+                )}
+
+                {alreadyRegisteredNotice && !roleConflictNotice && (
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2.5">
                     <p className="text-xs sm:text-sm font-semibold text-slate-800">
                       {alreadyRegisteredNotice}
                     </p>
                     <button
                       type="button"
-                      onClick={onGoToLogin}
+                      onClick={() => onGoToLogin('candidate')}
                       className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0A8E43] hover:bg-[#087537] text-white text-sm font-semibold shadow-sm cursor-pointer"
                     >
-                      Login Now - You are already registered
+                      Login Now — Account Already Exists
                     </button>
                   </div>
                 )}
 
-                {submitError && !alreadyRegisteredNotice && (
-                  <p
-                    className="text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3"
+                {submitError && !alreadyRegisteredNotice && !roleConflictNotice && (
+                  <div
+                    className="text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3 space-y-2"
                     role="alert"
                   >
-                    {submitError}
-                  </p>
+                    <p>{submitError}</p>
+                    {!resumeFile && onGoToBuildResume && (
+                      <button
+                        type="button"
+                        onClick={onGoToBuildResume}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#063B7A] hover:bg-[#042A58] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span>Build Your Resume &amp; Submit</span>
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1555,7 +2191,7 @@ export function RegisterPage({
                     Already registered?{' '}
                     <button
                       type="button"
-                      onClick={onGoToLogin}
+                      onClick={() => onGoToLogin('candidate')}
                       className="font-semibold text-[#063B7A] hover:text-[#0A8E43] underline cursor-pointer"
                     >
                       Candidate Login
@@ -1563,6 +2199,8 @@ export function RegisterPage({
                   </p>
                 </div>
               </form>
+            )}
+            </>
             )}
           </div>
         </div>

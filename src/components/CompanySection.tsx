@@ -80,7 +80,7 @@ export function CompanySection({
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0A8E43]/10 border border-[#0A8E43]/25 text-xs font-bold text-[#065F2C]">
               <BadgeCheck className="w-4 h-4 text-[#0A8E43]" aria-hidden="true" />
-              <span>Confidential Executive Search</span>
+              <span>Verified Corporate Clients Only · Confidential Search</span>
             </span>
           </div>
         </div>
@@ -123,10 +123,10 @@ export function CompanySection({
               </div>
               <div>
                 <h3 className="font-display text-lg sm:text-2xl font-extrabold text-white">
-                  Hiring for Your Company or Hospital?
+                  Hiring for Your Organization or Hospital?
                 </h3>
                 <p className="mt-1.5 text-xs sm:text-sm text-slate-200 leading-relaxed">
-                  Share your open positions directly with our recruitment specialists or access your Employer Account to publish mandates and review verified candidate profiles.
+                  Exclusively for genuine corporate employers and authorized HR teams. Share open mandates directly with our recruitment specialists using a verified Official Email ID and Mobile Number.
                 </p>
               </div>
             </div>

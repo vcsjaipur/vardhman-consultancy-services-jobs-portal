@@ -66,10 +66,10 @@ export function HeroSearch({
 
           <p className="mt-3 text-xs sm:text-sm text-slate-200 leading-relaxed">
             <span className="block font-semibold text-white">
-              Welcome to JobsNia.com Job Portal
+              Welcome to JobsNia.com — India&apos;s Trusted Recruitment &amp; Career Portal
             </span>
             <span className="block text-slate-200/95">
-              A Venture of Vardhman Consultancy Services - India&apos;s Leading Recruitment Agency
+              A Venture of Vardhman Consultancy Services · Verified Corporate Employers · 100% Free for Job Seekers
             </span>
           </p>
         </div>

@@ -26,6 +26,8 @@ import {
   createInterviewReminder,
   deleteInterviewReminder,
   getStoredToken,
+  normalizeEmailInput,
+  normalizeMobileInput,
   runAutoApplyMode,
   sendInterviewReminderEmail,
   updateCandidatePreferences,
@@ -48,6 +50,7 @@ interface CareerAutomationHubProps {
   onApplicationsAdded?: (newApps: JobApplication[]) => void;
   onSelectJob: (jobId: string) => void;
   onOpenSkillTest: (topic?: string) => void;
+  onGoToBuildResume?: () => void;
 }
 
 const ALERT_CATEGORIES = [
@@ -124,6 +127,7 @@ export function CareerAutomationHub({
   onApplicationsAdded,
   onSelectJob,
   onOpenSkillTest,
+  onGoToBuildResume,
 }: CareerAutomationHubProps) {
   const [activeTab, setActiveTab] = useState<
     'smart-match' | 'alerts' | 'skill-tests' | 'reminders'
@@ -242,26 +246,30 @@ export function CareerAutomationHub({
         sendConfirmationEmail,
       });
       onCandidateUpdated(res.candidate);
-      void syncResumeProfileToSharedCandidates({
-        name: res.candidate.name,
-        email: res.candidate.email,
-        phone: res.candidate.phone || 'Not provided',
-        city: alertCity.trim() || res.candidate.city || 'India',
-        state: res.candidate.state || undefined,
-        postApplied:
-          preferredKeywords.trim() ||
-          res.candidate.preferredRole ||
-          res.candidate.designation ||
-          alertCategory ||
-          'Job Seeker',
-        experience: res.candidate.experience,
-        qualification: res.candidate.qualification,
-        skills: res.candidate.keySkills,
-        resumeHeadline: res.candidate.resumeHeadline,
-        resumeSummary: res.candidate.resumeSummary,
-        resumeFileName: res.candidate.resumeFileName || 'profile_resume.pdf',
-        resumeBase64: '',
-      }).catch(() => null);
+      const validPhone = normalizeMobileInput(res.candidate.phone);
+      const validEmail = normalizeEmailInput(res.candidate.email);
+      if (validPhone.length === 10 && validEmail && res.candidate.resumeFileName) {
+        void syncResumeProfileToSharedCandidates({
+          name: res.candidate.name,
+          email: validEmail,
+          phone: validPhone,
+          city: alertCity.trim() || res.candidate.city || 'India',
+          state: res.candidate.state || undefined,
+          postApplied:
+            preferredKeywords.trim() ||
+            res.candidate.preferredRole ||
+            res.candidate.designation ||
+            alertCategory ||
+            'Job Seeker',
+          experience: res.candidate.experience,
+          qualification: res.candidate.qualification,
+          skills: res.candidate.keySkills,
+          resumeHeadline: res.candidate.resumeHeadline,
+          resumeSummary: res.candidate.resumeSummary,
+          resumeFileName: res.candidate.resumeFileName,
+          resumeBase64: '',
+        }).catch(() => null);
+      }
       setPrefMessage({
         type: 'success',
         text: sendConfirmationEmail
@@ -278,7 +286,27 @@ export function CareerAutomationHub({
     }
   };
 
+  const hasValidMobile = normalizeMobileInput(candidate.phone).length === 10;
+  const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+    normalizeEmailInput(candidate.email)
+  );
+  const hasResume = Boolean(candidate.resumeFileName);
+
   const handleRunAutoApply = async () => {
+    if (!hasValidMobile || !hasValidEmail) {
+      setPrefMessage({
+        type: 'error',
+        text: 'Both a verified 10-digit Mobile Number and valid Email ID are mandatory in your profile before running Auto-Apply.',
+      });
+      return;
+    }
+    if (!hasResume) {
+      setPrefMessage({
+        type: 'error',
+        text: 'Please upload a resume or build your PDF resume before running Auto-Apply.',
+      });
+      return;
+    }
     setAutoApplyBusy(true);
     setPrefMessage(null);
     try {
@@ -739,10 +767,27 @@ export function CareerAutomationHub({
                   </div>
                 </div>
 
-                {!candidate.resumeFileName && (
-                  <p className="text-xs font-medium text-[#D96B0C] bg-[#F58220]/10 border border-[#F58220]/30 rounded-lg px-3 py-2">
-                    Upload your resume above first to run Auto-Apply Mode.
+                {(!hasValidMobile || !hasValidEmail) && (
+                  <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    Add both your 10-digit Mobile Number and Email ID in &ldquo;My Complete Candidate Profile&rdquo; below to unlock Auto-Apply.
                   </p>
+                )}
+
+                {!hasResume && (
+                  <div className="bg-[#F58220]/10 border border-[#F58220]/35 rounded-xl p-3 space-y-2">
+                    <p className="text-xs font-semibold text-[#D96B0C]">
+                      No final submission without a resume. Upload your CV above or build one instantly.
+                    </p>
+                    {onGoToBuildResume && (
+                      <button
+                        type="button"
+                        onClick={onGoToBuildResume}
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-[#063B7A] hover:bg-[#042A58] text-white text-xs font-bold cursor-pointer"
+                      >
+                        Build Your Resume Now →
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -758,7 +803,13 @@ export function CareerAutomationHub({
 
                   <button
                     type="button"
-                    disabled={autoApplyBusy || !candidate.resumeFileName || approvedJobs.length === 0}
+                    disabled={
+                      autoApplyBusy ||
+                      !hasResume ||
+                      !hasValidMobile ||
+                      !hasValidEmail ||
+                      approvedJobs.length === 0
+                    }
                     onClick={() => void handleRunAutoApply()}
                     className="flex-1 min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#0A8E43] to-[#077235] hover:from-[#087537] hover:to-[#065E2B] disabled:opacity-50 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
                   >

@@ -1,15 +1,20 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Briefcase,
+  Camera,
   CheckCircle2,
   ExternalLink,
   FileText,
   GraduationCap,
+  Image as ImageIcon,
   Mail,
   MapPin,
   Phone,
+  RefreshCw,
   Send,
   ShieldCheck,
+  Sparkles,
   Upload,
   User,
   X,
@@ -18,10 +23,16 @@ import { VCS_TERMS_DOCUMENT } from '../constants/jobSeekerTerms';
 import { auth } from '../firebase';
 import { CandidateProfile, JobApplication, JobListing } from '../types/portal';
 import {
+  ApiRequestError,
+  captureVideoFrameToDataUrl,
+  compressPhotoFileToDataUrl,
   getStoredToken,
+  normalizeEmailInput,
+  normalizeMobileInput,
   readPdfFileAsBase64,
   submitJobApplication,
   submitPublicApplication,
+  uploadCandidatePhoto,
 } from '../utils/candidateApi';
 import {
   createApplicationInFirestore,
@@ -36,31 +47,44 @@ import {
 } from '../utils/formDraftStorage';
 import { maskCompanyName, toFriendlyPortalError } from '../utils/jobHelpers';
 import {
+  checkCrossRoleConflictInSharedPortal,
   MAX_SHARED_RESUME_BASE64_CHARS,
   submitCandidateApplicationToSharedPortal,
 } from '../utils/sharedPortalFirestore';
 
-const APPLY_MODAL_DRAFT_KEY = 'vcs_draft_apply_modal_v1';
+const APPLY_MODAL_DRAFT_KEY = 'vcs_draft_apply_modal_v2';
+const MIN_COMPLETION_PERCENT = 85;
+
+export interface PreAttachedResumeFile {
+  fileName: string;
+  base64: string;
+  sizeBytes: number;
+}
 
 interface ApplyJobModalProps {
   isOpen: boolean;
   mode: 'apply-job' | 'submit-resume';
   job: JobListing | null;
   candidate: CandidateProfile | null;
+  preAttachedResume?: PreAttachedResumeFile | null;
   onClose: () => void;
   onApplicationSubmitted: (application: JobApplication) => void;
+  onNeedBuildResume?: (context: {
+    job: JobListing | null;
+    mode: 'apply-job' | 'submit-resume';
+  }) => void;
+  onCandidateUpdated?: (candidate: CandidateProfile) => void;
   onGoToDashboard?: () => void;
   onViewFullTerms?: () => void;
 }
 
-async function fetchSavedProfileResumeAsBase64(
-  resumeId: string
-): Promise<string | null> {
+async function fetchSavedAssetAsDataUrl(url: string): Promise<string | null> {
+  if (!url) return null;
+  if (url.startsWith('data:')) return url;
   const token = getStoredToken();
-  if (!token || !resumeId) return null;
   try {
-    const res = await fetch(`/api/resumes/${encodeURIComponent(resumeId)}`, {
-      headers: { Authorization: `Bearer ${token}` },
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
     if (!res.ok) return null;
     const blob = await res.blob();
@@ -77,13 +101,21 @@ async function fetchSavedProfileResumeAsBase64(
   }
 }
 
+async function fetchSavedProfileResumeAsBase64(resumeId: string): Promise<string | null> {
+  if (!resumeId) return null;
+  return fetchSavedAssetAsDataUrl(`/api/resumes/${encodeURIComponent(resumeId)}`);
+}
+
 export function ApplyJobModal({
   isOpen,
   mode,
   job,
   candidate,
+  preAttachedResume,
   onClose,
   onApplicationSubmitted,
+  onNeedBuildResume,
+  onCandidateUpdated,
   onViewFullTerms,
 }: ApplyJobModalProps) {
   const [name, setName] = useState('');
@@ -96,20 +128,44 @@ export function ApplyJobModal({
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [showTermsDetails, setShowTermsDetails] = useState(true);
   const [useProfileResume, setUseProfileResume] = useState(false);
-  const [customResume, setCustomResume] = useState<{
-    fileName: string;
-    base64: string;
-    sizeBytes: number;
-  } | null>(null);
+  const [customResume, setCustomResume] = useState<PreAttachedResumeFile | null>(null);
+
+  // Passport Photo / Live Selfie State
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string>('');
+  const [photoBase64, setPhotoBase64] = useState<string>('');
+  const [photoLabel, setPhotoLabel] = useState<string>('');
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+
   const [error, setError] = useState('');
+  const [missingResumePrompt, setMissingResumePrompt] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedApp, setSubmittedApp] = useState<JobApplication | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   const isJobApply = mode === 'apply-job' && Boolean(job);
 
+  const stopCameraStream = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+  };
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      stopCameraStream();
+      return;
+    }
+
     const draft = loadFormDraft<{
       name: string;
       email: string;
@@ -118,26 +174,58 @@ export function ApplyJobModal({
       qualificationExperience: string;
       postApplied: string;
       resumeSummary: string;
+      photoBase64?: string;
+      photoLabel?: string;
     }>(APPLY_MODAL_DRAFT_KEY);
 
     setName(candidate?.name || draft?.name || '');
     setEmail(candidate?.email || draft?.email || '');
-    setPhone(candidate?.phone || draft?.phone || '');
+    setPhone(normalizeMobileInput(candidate?.phone || draft?.phone || ''));
     setCity(candidate?.city || draft?.city || '');
     const initialQualExp = [candidate?.qualification, candidate?.experience]
       .filter((v): v is string => Boolean(v && v.trim()))
       .join(' · ');
     setQualificationExperience(initialQualExp || draft?.qualificationExperience || '');
     setPostApplied(job ? job.jobTitle || job.title : draft?.postApplied || '');
-    setResumeSummary(draft?.resumeSummary || '');
+    setResumeSummary(
+      draft?.resumeSummary || candidate?.resumeSummary || candidate?.careerSummary || ''
+    );
     setTermsAccepted(false);
     setShowTermsDetails(true);
-    setUseProfileResume(Boolean(candidate?.resumeId && candidate?.resumeFileName));
-    setCustomResume(null);
+
+    if (preAttachedResume) {
+      setCustomResume(preAttachedResume);
+      setUseProfileResume(false);
+    } else {
+      setCustomResume(null);
+      setUseProfileResume(Boolean(candidate?.resumeId && candidate?.resumeFileName));
+    }
+
+    if (draft?.photoBase64) {
+      setPhotoBase64(draft.photoBase64);
+      setPhotoPreviewUrl(draft.photoBase64);
+      setPhotoLabel(draft.photoLabel || 'Uploaded Photo');
+    } else if (candidate?.photoUrl) {
+      setPhotoBase64('');
+      setPhotoPreviewUrl(candidate.photoUrl);
+      setPhotoLabel('Saved Profile Photo');
+    } else {
+      setPhotoBase64('');
+      setPhotoPreviewUrl('');
+      setPhotoLabel('');
+    }
+
+    setCameraError('');
     setError('');
+    setMissingResumePrompt(false);
     setSubmittedApp(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
-  }, [isOpen, job?.id, job?.title, job?.jobTitle, candidate, mode]);
+    if (photoInputRef.current) photoInputRef.current.value = '';
+
+    return () => {
+      stopCameraStream();
+    };
+  }, [isOpen, job?.id, job?.title, job?.jobTitle, candidate, mode, preAttachedResume]);
 
   useEffect(() => {
     if (!isOpen || submittedApp) return;
@@ -149,6 +237,8 @@ export function ApplyJobModal({
       qualificationExperience,
       postApplied,
       resumeSummary,
+      photoBase64: photoBase64 && photoBase64.length <= 200000 ? photoBase64 : undefined,
+      photoLabel,
     });
   }, [
     isOpen,
@@ -160,29 +250,140 @@ export function ApplyJobModal({
     qualificationExperience,
     postApplied,
     resumeSummary,
+    photoBase64,
+    photoLabel,
   ]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        stopCameraStream();
+        onClose();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (cameraActive && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play().catch(() => null);
+    }
+  }, [cameraActive]);
+
   if (!isOpen) return null;
+
+  const cleanPhone10 = normalizeMobileInput(phone);
+  const cleanEmailVal = normalizeEmailInput(email);
+  const hasSavedResume = Boolean(useProfileResume && candidate?.resumeId && candidate?.resumeFileName);
+  const hasResume = Boolean(customResume || hasSavedResume);
+  const hasPhoto = Boolean(photoBase64 || photoPreviewUrl);
+  const effectivePost = (isJobApply ? job?.jobTitle || job?.title || postApplied : postApplied).trim();
+
+  const checklist = [
+    { key: 'name', label: 'Full Name', done: name.trim().length >= 2 },
+    { key: 'phone', label: '10-Digit Mobile', done: cleanPhone10.length === 10 },
+    {
+      key: 'email',
+      label: 'Email Address',
+      done: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmailVal),
+    },
+    { key: 'city', label: 'City / Location', done: city.trim().length >= 2 },
+    {
+      key: 'qual',
+      label: 'Qualification & Experience',
+      done: qualificationExperience.trim().length >= 2,
+    },
+    { key: 'post', label: 'Post Applied', done: effectivePost.length >= 2 },
+    {
+      key: 'summary',
+      label: 'Skills & Career Summary',
+      done: resumeSummary.trim().length >= 10,
+    },
+    { key: 'photo', label: 'Selfie / Passport Photo', done: hasPhoto },
+    { key: 'resume', label: 'PDF Resume', done: hasResume },
+    { key: 'terms', label: 'Candidate Declaration', done: termsAccepted },
+  ];
+
+  const completedCount = checklist.filter((c) => c.done).length;
+  const completionPercent = Math.round((completedCount / checklist.length) * 100);
+  const remainingItems = checklist.filter((c) => !c.done).map((c) => c.label);
+
+  const handleStartCamera = async () => {
+    setCameraError('');
+    setError('');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraError(
+        'Live camera is unavailable in this browser. Please upload a passport-size photo instead.'
+      );
+      return;
+    }
+    try {
+      stopCameraStream();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraActive(true);
+    } catch {
+      setCameraError(
+        'Camera access was denied or unavailable. Please allow camera permission or upload a passport-size photo.'
+      );
+      stopCameraStream();
+    }
+  };
+
+  const handleCaptureSelfie = () => {
+    if (!videoRef.current) return;
+    try {
+      const capturedDataUrl = captureVideoFrameToDataUrl(videoRef.current, 480, 0.84);
+      setPhotoBase64(capturedDataUrl);
+      setPhotoPreviewUrl(capturedDataUrl);
+      setPhotoLabel('Live Selfie Captured');
+      setCameraError('');
+      stopCameraStream();
+    } catch (err) {
+      setCameraError(
+        err instanceof Error ? err.message : 'Unable to capture selfie. Please try again.'
+      );
+    }
+  };
+
+  const handlePhotoUploadChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCameraError('');
+    setError('');
+    stopCameraStream();
+    try {
+      const compressed = await compressPhotoFileToDataUrl(file, 480, 0.82);
+      setPhotoBase64(compressed.base64);
+      setPhotoPreviewUrl(compressed.base64);
+      setPhotoLabel(compressed.fileName);
+    } catch (err) {
+      setError(
+        toFriendlyPortalError(
+          err,
+          'Please select a valid PNG, JPG, or WebP passport-size photo (max 5 MB).'
+        )
+      );
+    }
+  };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setError('');
+    setMissingResumePrompt(false);
     try {
       const parsed = await readPdfFileAsBase64(file);
       if (parsed.base64.length > MAX_SHARED_RESUME_BASE64_CHARS) {
         setCustomResume(null);
         if (fileInputRef.current) fileInputRef.current.value = '';
-        setError('Please upload a PDF file smaller than 580 KB.');
+        setError('Please upload a PDF resume smaller than 580 KB.');
         return;
       }
       setCustomResume(parsed);
@@ -191,41 +392,55 @@ export function ApplyJobModal({
       setCustomResume(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
       setError(
-        toFriendlyPortalError(
-          err,
-          'Please select a valid PDF (.pdf) resume file.'
-        )
+        toFriendlyPortalError(err, 'Please select a valid PDF (.pdf) resume file.')
       );
+    }
+  };
+
+  const handleGoBuildResume = () => {
+    stopCameraStream();
+    if (onNeedBuildResume) {
+      onNeedBuildResume({ job, mode });
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    setMissingResumePrompt(false);
+
+    if (candidate?.role === 'employer') {
+      setError(
+        'Employer accounts cannot apply for jobs. Please sign in with a separate Candidate account.'
+      );
+      return;
+    }
 
     const cleanName = name.trim();
-    const cleanEmail = email.trim();
-    const cleanPhone = phone.trim();
-    const cleanCity = city.trim() || job?.location || 'India';
+    const cleanEmail = cleanEmailVal;
+    const cleanPhone = cleanPhone10;
+    const cleanCity = city.trim();
     const cleanQualExp = qualificationExperience.trim();
-    const cleanPost = (
-      isJobApply ? job?.jobTitle || job?.title || postApplied : postApplied
-    ).trim();
+    const cleanPost = effectivePost;
 
-    if (!cleanName) {
+    if (cleanName.length < 2) {
       setError('Please enter your Full Name.');
       return;
     }
-    if (cleanPhone.replace(/\D/g, '').length < 10) {
-      setError('Please enter a valid Mobile Number (at least 10 digits).');
+    if (cleanPhone.length !== 10) {
+      setError('A valid 10-digit Mobile Number is mandatory to apply.');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Please enter a valid Email Address.');
+      setError('A valid Email Address is mandatory to apply.');
+      return;
+    }
+    if (cleanCity.length < 2) {
+      setError('Please enter your Current City / Location.');
       return;
     }
     if (!cleanQualExp) {
-      setError('Please enter your Qualification / Experience.');
+      setError('Please enter your Qualification and Years of Experience.');
       return;
     }
     if (!cleanPost) {
@@ -233,24 +448,53 @@ export function ApplyJobModal({
       return;
     }
 
+    if (!hasPhoto) {
+      setError(
+        'Please upload a passport-size photo or capture a live selfie before submitting your application.'
+      );
+      return;
+    }
+
     const usingSaved =
-      useProfileResume &&
-      Boolean(candidate?.resumeId && candidate?.resumeFileName);
+      useProfileResume && Boolean(candidate?.resumeId && candidate?.resumeFileName);
 
     if (!usingSaved && !customResume) {
-      setError('Please upload your Resume / CV in PDF format only.');
+      setMissingResumePrompt(true);
+      setError(
+        'Your Resume (PDF) is required to complete final submission. Upload your PDF below or build a recruiter-ready resume now.'
+      );
       return;
     }
 
     if (!termsAccepted) {
       setError(
-        'Please read and tick the mandatory Terms & Conditions checkbox before submitting.'
+        'Please read and accept the Candidate Terms & Conditions before submitting.'
+      );
+      return;
+    }
+
+    if (completionPercent < MIN_COMPLETION_PERCENT) {
+      setError(
+        `Your application is ${completionPercent}% complete. Please complete at least ${MIN_COMPLETION_PERCENT}% of the application form (missing: ${remainingItems.join(', ')}).`
       );
       return;
     }
 
     setIsSubmitting(true);
     try {
+      const roleConflict = await checkCrossRoleConflictInSharedPortal({
+        email: cleanEmail,
+        phone: cleanPhone,
+        targetRole: 'candidate',
+      });
+      if (roleConflict) {
+        setIsSubmitting(false);
+        setError(
+          `This ${roleConflict.field === 'email' ? 'email address' : 'mobile number'} is already associated with an Employer account. Candidate applications cannot use Employer contact credentials.`
+        );
+        return;
+      }
+
       const finalResumeFileName =
         customResume?.fileName || candidate?.resumeFileName || 'resume.pdf';
       if (!finalResumeFileName.toLowerCase().endsWith('.pdf')) {
@@ -265,7 +509,10 @@ export function ApplyJobModal({
         const fetched = await fetchSavedProfileResumeAsBase64(candidate.resumeId);
         if (!fetched) {
           setIsSubmitting(false);
-          setError('Please upload your Resume / CV PDF file below to continue.');
+          setMissingResumePrompt(true);
+          setError(
+            'Could not attach your saved resume file. Please upload your PDF resume below or create one using Build Resume.'
+          );
           return;
         }
         if (fetched.length > MAX_SHARED_RESUME_BASE64_CHARS) {
@@ -278,8 +525,39 @@ export function ApplyJobModal({
 
       if (!finalResumeBase64) {
         setIsSubmitting(false);
-        setError('Please upload your Resume / CV in PDF format.');
+        setMissingResumePrompt(true);
+        setError('Please upload or build your PDF Resume to submit.');
         return;
+      }
+
+      let resolvedPhotoBase64 = photoBase64;
+      if (!resolvedPhotoBase64 && photoPreviewUrl) {
+        const fetchedPhoto = await fetchSavedAssetAsDataUrl(photoPreviewUrl);
+        if (fetchedPhoto) {
+          resolvedPhotoBase64 = fetchedPhoto;
+        }
+      }
+
+      if (!resolvedPhotoBase64 && !candidate?.photoUrl) {
+        setIsSubmitting(false);
+        setError(
+          'Please upload a passport-size photo or capture a live selfie to continue.'
+        );
+        return;
+      }
+
+      // Update logged-in candidate profile photo if they uploaded/captured a new one
+      const token = getStoredToken();
+      if (
+        candidate &&
+        token &&
+        !token.startsWith('static_') &&
+        resolvedPhotoBase64 &&
+        photoBase64
+      ) {
+        void uploadCandidatePhoto({ photoBase64: resolvedPhotoBase64 })
+          .then((updated) => onCandidateUpdated?.(updated))
+          .catch(() => null);
       }
 
       const targetJobId = job?.id || 'general_resume';
@@ -288,7 +566,7 @@ export function ApplyJobModal({
         : 'Vardhman Consultancy Services';
       const entryId = generatePortalRecordId('app');
 
-      // 1. Primary Firebase Resume Godam save (stores complete form data + PDF Base64)
+      // 1. Primary Firebase Resume Godam save
       const godamEntry = await createResumeGodamEntryInFirestore({
         entryId,
         jobId: targetJobId,
@@ -305,22 +583,15 @@ export function ApplyJobModal({
         termsAccepted: true,
       });
 
-      // 2. Sync to shared external portal DB & backend server DB (graceful fallback if secondary sync rejects)
-      await Promise.allSettled([
-        submitCandidateApplicationToSharedPortal({
-          name: cleanName,
-          email: cleanEmail,
-          phone: cleanPhone,
-          city: cleanCity,
-          postApplied: cleanPost,
-          qualificationExperience: cleanQualExp,
-          termsAccepted: true,
-          jobId: targetJobId,
-          resumeFileName: finalResumeFileName,
-          resumeBase64: finalResumeBase64,
-          resumeSummary: resumeSummary.trim() || undefined,
-        }),
-        candidate && getStoredToken() && job
+      const enrichedEntry: JobApplication = {
+        ...godamEntry,
+        applicantPhotoUrl: resolvedPhotoBase64 || photoPreviewUrl || undefined,
+        applicationCompleteness: completionPercent,
+      };
+
+      // 2. Backend Server DB & Shared External Portal Sync
+      const apiPromise =
+        candidate && token && !token.startsWith('static_') && job
           ? submitJobApplication({
               id: entryId,
               jobId: job.id,
@@ -335,6 +606,8 @@ export function ApplyJobModal({
               applicantName: cleanName,
               applicantEmail: cleanEmail,
               applicantPhone: cleanPhone,
+              applicantPhotoBase64: resolvedPhotoBase64 || undefined,
+              applicationCompleteness: completionPercent,
               useProfileResume: usingSaved,
               resumeFileName: finalResumeFileName,
               resumeBase64: finalResumeBase64,
@@ -354,11 +627,43 @@ export function ApplyJobModal({
               applicantName: cleanName,
               applicantEmail: cleanEmail,
               applicantPhone: cleanPhone,
+              applicantPhotoBase64: resolvedPhotoBase64 || undefined,
+              applicationCompleteness: completionPercent,
               resumeFileName: finalResumeFileName,
               resumeBase64: finalResumeBase64,
               termsAccepted: true,
-            }),
+            });
+
+      const [apiResult] = await Promise.allSettled([
+        apiPromise,
+        submitCandidateApplicationToSharedPortal({
+          name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          city: cleanCity,
+          postApplied: cleanPost,
+          qualificationExperience: cleanQualExp,
+          termsAccepted: true,
+          jobId: targetJobId,
+          resumeFileName: finalResumeFileName,
+          resumeBase64: finalResumeBase64,
+          resumeSummary: resumeSummary.trim() || undefined,
+          applicantPhotoBase64: resolvedPhotoBase64 || undefined,
+          applicationCompleteness: completionPercent,
+        }),
       ]);
+
+      if (apiResult.status === 'rejected') {
+        const reason = apiResult.reason;
+        if (
+          reason instanceof ApiRequestError &&
+          (reason.code === 'ROLE_CONFLICT' || reason.status === 409 || reason.status === 403)
+        ) {
+          setIsSubmitting(false);
+          setError(reason.message);
+          return;
+        }
+      }
 
       // 3. Also sync to primary /applications collection when verified candidate applies to a local public_jobs doc
       if (job && auth.currentUser?.emailVerified) {
@@ -377,11 +682,12 @@ export function ApplyJobModal({
       }
 
       clearFormDraft(APPLY_MODAL_DRAFT_KEY);
-      setSubmittedApp(godamEntry);
-      onApplicationSubmitted(godamEntry);
+      stopCameraStream();
+      setSubmittedApp(enrichedEntry);
+      onApplicationSubmitted(enrichedEntry);
     } catch (err) {
       setError(
-        toFriendlyPortalError(err, 'Something went wrong, please try again.')
+        toFriendlyPortalError(err, 'Unable to submit your application right now. Please try again.')
       );
     } finally {
       setIsSubmitting(false);
@@ -390,14 +696,17 @@ export function ApplyJobModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="apply-modal-title"
-      onClick={onClose}
+      onClick={() => {
+        stopCameraStream();
+        onClose();
+      }}
     >
       <div
-        className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden max-h-[92vh] overflow-y-auto"
+        className="w-full max-w-xl bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden max-h-[92vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -410,26 +719,29 @@ export function ApplyJobModal({
             <div>
               <p className="text-xs font-semibold text-[#0A8E43]">
                 {submittedApp
-                  ? 'Portal Application Confirmed'
+                  ? 'Application Confirmed · 100% Free Service'
                   : isJobApply && job
                     ? `${maskCompanyName(job.company, job.companyMasked)} · ${job.location}`
-                    : 'Vardhman Consultancy Services · Candidate Portal'}
+                    : 'JobsNia.com · Official Candidate Application'}
               </p>
               <h2
                 id="apply-modal-title"
                 className="mt-1 font-display text-xl sm:text-2xl font-bold text-[#063B7A]"
               >
                 {submittedApp
-                  ? 'Application Submitted Successfully ✅'
+                  ? 'Application Submitted Successfully'
                   : isJobApply && job
                     ? `Apply Now: ${job.jobTitle || job.title}`
-                    : 'Submit Resume (Portal Only)'}
+                    : 'Submit Resume & Complete Profile'}
               </h2>
             </div>
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                stopCameraStream();
+                onClose();
+              }}
               aria-label="Close dialog"
               className="w-10 h-10 rounded-lg border border-slate-200 text-slate-500 hover:text-[#063B7A] hover:bg-slate-50 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
             >
@@ -440,15 +752,28 @@ export function ApplyJobModal({
           {submittedApp ? (
             <div className="mt-5">
               <div className="p-4 sm:p-5 rounded-xl bg-[#0A8E43]/8 border border-[#0A8E43]/30">
-                <div className="flex items-center gap-2 font-bold text-[#0A8E43]">
-                  <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
-                  <span>Application Submitted Successfully ✅</span>
+                <div className="flex items-center gap-3">
+                  {submittedApp.applicantPhotoUrl && (
+                    <img
+                      src={submittedApp.applicantPhotoUrl}
+                      alt={submittedApp.applicantName}
+                      className="w-14 h-14 rounded-xl object-cover border border-[#0A8E43]/30 shrink-0"
+                    />
+                  )}
+                  <div>
+                    <div className="flex items-center gap-2 font-bold text-[#0A8E43]">
+                      <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+                      <span>Application Submitted Successfully</span>
+                    </div>
+                    <p className="mt-1 text-xs font-semibold text-[#063B7A]">
+                      Form Completeness: {submittedApp.applicationCompleteness ?? completionPercent}%
+                    </p>
+                  </div>
                 </div>
-                <p className="mt-2 text-sm text-slate-700 leading-relaxed">
-                  Thank you, <span className="font-semibold">{submittedApp.applicantName}</span>. Your application and PDF resume (
+                <p className="mt-3 text-sm text-slate-700 leading-relaxed">
+                  Thank you, <span className="font-semibold">{submittedApp.applicantName}</span>. Your complete application, passport photo, and PDF resume (
                   <span className="font-semibold">{submittedApp.resumeFileName}</span>) for{' '}
-                  <span className="font-semibold">{submittedApp.jobTitle}</span> have been securely recorded in our{' '}
-                  <span className="font-semibold text-[#063B7A]">Candidate Application Repository</span>.
+                  <span className="font-semibold">{submittedApp.jobTitle}</span> have been securely submitted to our recruitment team.
                 </p>
                 {submittedApp.qualificationExperience && (
                   <p className="mt-2 text-xs text-slate-600">
@@ -471,7 +796,49 @@ export function ApplyJobModal({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
+            <form onSubmit={handleSubmit} className="mt-4 space-y-4" noValidate>
+              {/* Application Completion Gate Meter (>= 85% Required) */}
+              <div
+                className={`p-3.5 rounded-xl border ${
+                  completionPercent >= MIN_COMPLETION_PERCENT
+                    ? 'bg-[#0A8E43]/6 border-[#0A8E43]/30'
+                    : 'bg-amber-50/80 border-amber-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                  <span
+                    className={
+                      completionPercent >= MIN_COMPLETION_PERCENT
+                        ? 'text-[#0A8E43]'
+                        : 'text-[#B45309]'
+                    }
+                  >
+                    Application Form Completion: {completionPercent}%
+                  </span>
+                  <span className="text-slate-600">
+                    {completionPercent >= MIN_COMPLETION_PERCENT
+                      ? 'Eligible for Final Submission'
+                      : `Minimum ${MIN_COMPLETION_PERCENT}% Required`}
+                  </span>
+                </div>
+                <div className="mt-2 h-2 w-full bg-slate-200 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      completionPercent >= MIN_COMPLETION_PERCENT
+                        ? 'bg-[#0A8E43]'
+                        : 'bg-[#F58220]'
+                    }`}
+                    style={{ width: `${completionPercent}%` }}
+                  />
+                </div>
+                {remainingItems.length > 0 && (
+                  <p className="mt-2 text-[11px] text-slate-600 leading-relaxed">
+                    <span className="font-semibold text-slate-700">Remaining:</span>{' '}
+                    {remainingItems.join(' · ')}
+                  </p>
+                )}
+              </div>
+
               {/* 1. Full Name */}
               <div>
                 <label
@@ -504,7 +871,7 @@ export function ApplyJobModal({
                     htmlFor="apply-phone"
                     className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                   >
-                    Mobile Number *
+                    Mobile Number (10-digit) *
                   </label>
                   <div className="relative flex items-center">
                     <Phone
@@ -514,11 +881,13 @@ export function ApplyJobModal({
                     <input
                       id="apply-phone"
                       type="tel"
+                      inputMode="numeric"
+                      maxLength={18}
                       required
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
+                      onChange={(e) => setPhone(normalizeMobileInput(e.target.value))}
                       placeholder="10-digit mobile number"
-                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 tabular-nums"
                     />
                   </div>
                 </div>
@@ -529,7 +898,7 @@ export function ApplyJobModal({
                     htmlFor="apply-email"
                     className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                   >
-                    Email *
+                    Email Address *
                   </label>
                   <div className="relative flex items-center">
                     <Mail
@@ -555,7 +924,7 @@ export function ApplyJobModal({
                   htmlFor="apply-qual-exp"
                   className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                 >
-                  Qualification / Experience *
+                  Qualification &amp; Experience *
                 </label>
                 <div className="relative flex items-center">
                   <GraduationCap
@@ -568,7 +937,7 @@ export function ApplyJobModal({
                     required
                     value={qualificationExperience}
                     onChange={(e) => setQualificationExperience(e.target.value)}
-                    placeholder="e.g. B.Pharm / 4 Years in Pharma Sales"
+                    placeholder="e.g. B.Pharm · 4 Years in Pharma Sales"
                     className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
                   />
                 </div>
@@ -581,7 +950,7 @@ export function ApplyJobModal({
                     htmlFor="apply-city"
                     className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                   >
-                    City / Current Location *
+                    Current City / Location *
                   </label>
                   <div className="relative flex items-center">
                     <MapPin
@@ -606,7 +975,7 @@ export function ApplyJobModal({
                     htmlFor="apply-post"
                     className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                   >
-                    Post Applied *
+                    Role / Post Applied *
                   </label>
                   <div className="relative flex items-center">
                     <Briefcase
@@ -620,7 +989,7 @@ export function ApplyJobModal({
                       readOnly={isJobApply}
                       value={postApplied}
                       onChange={(e) => setPostApplied(e.target.value)}
-                      placeholder="e.g. Radiologist, Area Manager"
+                      placeholder="e.g. Area Sales Manager, Staff Nurse"
                       className={`w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 ${
                         isJobApply ? 'bg-slate-50 text-slate-700 font-medium' : ''
                       }`}
@@ -629,28 +998,151 @@ export function ApplyJobModal({
                 </div>
               </div>
 
-              {/* Optional Summary */}
+              {/* Career Summary */}
               <div>
                 <label
                   htmlFor="apply-summary"
                   className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                 >
-                  Brief Skills / Work Summary (Optional)
+                  Key Skills, Current Organization &amp; Notice Period *
                 </label>
                 <textarea
                   id="apply-summary"
                   rows={2}
                   value={resumeSummary}
                   onChange={(e) => setResumeSummary(e.target.value)}
-                  placeholder="Current company, notice period, or key achievements..."
+                  placeholder="Share your current designation, key skills, expected CTC, and notice period (helps achieve 100% completion)"
                   className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 resize-none"
                 />
               </div>
 
-              {/* 5. Upload Resume / CV - PDF Only */}
+              {/* 5. Passport-Size Photo or Live Selfie */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="block text-xs font-bold text-[#063B7A]">
+                      Passport-Size Photo or Live Selfie *
+                    </span>
+                    <span className="block text-[11px] text-slate-500">
+                      Clear headshot required for verified recruiter screening
+                    </span>
+                  </div>
+                  {photoPreviewUrl && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0A8E43]">
+                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Photo Attached
+                    </span>
+                  )}
+                </div>
+
+                {cameraActive ? (
+                  <div className="space-y-2.5">
+                    <div className="relative rounded-xl overflow-hidden bg-slate-900 border border-slate-300 aspect-[4/3] max-h-60 mx-auto">
+                      <video
+                        ref={videoRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        className="w-full h-full object-cover scale-x-[-1]"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={handleCaptureSelfie}
+                        className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0A8E43] hover:bg-[#087537] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Camera className="w-4 h-4" aria-hidden="true" />
+                        <span>Capture Selfie</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={stopCameraStream}
+                        className="min-h-[40px] px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+                      >
+                        Cancel Camera
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                    {photoPreviewUrl ? (
+                      <div className="flex items-center gap-3 flex-1 min-w-0 bg-white p-2.5 rounded-xl border border-[#0A8E43]/40">
+                        <img
+                          src={photoPreviewUrl}
+                          alt="Applicant passport photo preview"
+                          className="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-[#063B7A] truncate">
+                            {photoLabel || 'Applicant Photo Ready'}
+                          </p>
+                          <p className="text-[11px] text-[#0A8E43] font-medium">
+                            Verified for submission
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPhotoBase64('');
+                            setPhotoPreviewUrl('');
+                            setPhotoLabel('');
+                            if (photoInputRef.current) photoInputRef.current.value = '';
+                          }}
+                          aria-label="Remove applicant photo"
+                          className="p-2 rounded-lg text-slate-500 hover:text-red-600 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => photoInputRef.current?.click()}
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-[#063B7A]/30 text-[#063B7A] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ImageIcon className="w-4 h-4 text-[#F58220]" aria-hidden="true" />
+                        <span>{photoPreviewUrl ? 'Change Photo' : 'Upload Passport Photo'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleStartCamera()}
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#063B7A] hover:bg-[#042A58] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {photoPreviewUrl ? (
+                          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        <span>{photoPreviewUrl ? 'Retake Selfie' : 'Take Live Selfie'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <input
+                  ref={photoInputRef}
+                  id="apply-photo-upload"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handlePhotoUploadChange}
+                  className="sr-only"
+                />
+
+                {cameraError && (
+                  <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    {cameraError}
+                  </p>
+                )}
+              </div>
+
+              {/* 6. Upload Resume / CV - PDF Only + Build Resume Redirect */}
               <div>
                 <span className="block text-xs font-semibold text-[#063B7A] mb-1.5">
-                  Upload Resume / CV - PDF Only (max 580 KB) *
+                  Resume / CV — PDF Only (Max 580 KB) *
                 </span>
 
                 {candidate?.resumeId && candidate?.resumeFileName && (
@@ -663,6 +1155,7 @@ export function ApplyJobModal({
                         onChange={() => {
                           setUseProfileResume(true);
                           setCustomResume(null);
+                          setMissingResumePrompt(false);
                           if (fileInputRef.current) fileInputRef.current.value = '';
                         }}
                         className="accent-[#063B7A]"
@@ -672,7 +1165,7 @@ export function ApplyJobModal({
                         aria-hidden="true"
                       />
                       <span className="text-sm text-slate-800 truncate">
-                        Use saved PDF: <strong>{candidate.resumeFileName}</strong>
+                        Use saved profile PDF: <strong>{candidate.resumeFileName}</strong>
                       </span>
                     </label>
                   </div>
@@ -680,7 +1173,11 @@ export function ApplyJobModal({
 
                 <label
                   htmlFor="apply-resume-pdf"
-                  className="flex items-center justify-center gap-2 min-h-[48px] px-4 py-2.5 border border-dashed border-slate-300 hover:border-[#063B7A] rounded-xl bg-slate-50/50 hover:bg-white transition-colors cursor-pointer text-sm"
+                  className={`flex items-center justify-center gap-2 min-h-[48px] px-4 py-2.5 border border-dashed rounded-xl transition-colors cursor-pointer text-sm ${
+                    customResume
+                      ? 'border-[#0A8E43] bg-[#0A8E43]/8'
+                      : 'border-slate-300 hover:border-[#063B7A] bg-slate-50/50 hover:bg-white'
+                  }`}
                 >
                   <Upload
                     className="w-4 h-4 text-[#F58220] shrink-0"
@@ -688,9 +1185,9 @@ export function ApplyJobModal({
                   />
                   <span className="font-semibold text-[#063B7A] truncate">
                     {customResume
-                      ? `Selected: ${customResume.fileName}`
+                      ? `Attached: ${customResume.fileName}`
                       : candidate?.resumeFileName
-                        ? 'Or upload a different Resume / CV (PDF Only)'
+                        ? 'Or upload a different Resume / CV (.pdf)'
                         : 'Select Resume / CV PDF (.pdf only)'}
                   </span>
                 </label>
@@ -702,9 +1199,31 @@ export function ApplyJobModal({
                   onChange={handleFileChange}
                   className="sr-only"
                 />
+
+                {!hasResume && onNeedBuildResume && (
+                  <div className="mt-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex items-start gap-2 text-xs text-slate-700">
+                      <Sparkles
+                        className="w-4 h-4 text-[#F58220] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        <strong className="text-[#063B7A]">Don&apos;t have a resume ready?</strong>{' '}
+                        Final submission requires a resume. Create a recruiter-ready PDF in 1 minute and come right back to submit.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleGoBuildResume}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#063B7A] hover:bg-[#042A58] text-white text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      Build Your Resume &amp; Submit →
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {/* 6. Terms & Conditions Popup Preview + Full Page Link + Mandatory Checkbox */}
+              {/* 7. Terms & Conditions */}
               <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -743,7 +1262,7 @@ export function ApplyJobModal({
                 </div>
 
                 {showTermsDetails && (
-                  <div className="p-3 rounded-lg bg-white border border-slate-200 text-xs text-slate-700 space-y-2 leading-relaxed max-h-48 overflow-y-auto">
+                  <div className="p-3 rounded-lg bg-white border border-slate-200 text-xs text-slate-700 space-y-2 leading-relaxed max-h-40 overflow-y-auto">
                     <div className="pb-2 border-b border-slate-100">
                       <p className="font-bold text-[#063B7A]">
                         {VCS_TERMS_DOCUMENT.organization}
@@ -792,18 +1311,33 @@ export function ApplyJobModal({
               </div>
 
               {error && (
-                <p
-                  className="text-xs sm:text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
+                <div
+                  className="text-xs sm:text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-3 space-y-2.5"
                   role="alert"
                 >
-                  {error}
-                </p>
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                    <span>{error}</span>
+                  </div>
+                  {missingResumePrompt && onNeedBuildResume && (
+                    <button
+                      type="button"
+                      onClick={handleGoBuildResume}
+                      className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#063B7A] hover:bg-[#042A58] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Go to Build Resume &amp; Submit →
+                    </button>
+                  )}
+                </div>
               )}
 
               <div className="pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={() => {
+                    stopCameraStream();
+                    onClose();
+                  }}
                   className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-medium transition-colors cursor-pointer"
                 >
                   Cancel
@@ -816,10 +1350,10 @@ export function ApplyJobModal({
                   <Send className="w-4 h-4" aria-hidden="true" />
                   <span>
                     {isSubmitting
-                      ? 'Submitting...'
+                      ? 'Submitting Application...'
                       : isJobApply
-                        ? 'Submit Application'
-                        : 'Submit Resume'}
+                        ? 'Final Submit Application'
+                        : 'Final Submit Resume'}
                   </span>
                 </button>
               </div>
@@ -830,4 +1364,5 @@ export function ApplyJobModal({
     </div>
   );
 }
+
 

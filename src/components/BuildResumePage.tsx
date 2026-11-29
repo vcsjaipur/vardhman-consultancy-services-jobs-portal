@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import {
   ArrowLeft,
+  ArrowRight,
   Briefcase,
   CheckCircle2,
   Download,
@@ -16,22 +17,36 @@ import {
   User,
 } from 'lucide-react';
 import { CandidateProfile } from '../types/portal';
-import { generateAiResumeAssist } from '../utils/candidateApi';
+import {
+  generateAiResumeAssist,
+  getStoredToken,
+  normalizeEmailInput,
+  normalizeMobileInput,
+  setCachedCandidateProfile,
+  uploadCandidateResume,
+} from '../utils/candidateApi';
 import {
   clearFormDraft,
   loadFormDraft,
   saveFormDraft,
 } from '../utils/formDraftStorage';
+import { syncUserProfileToFirestore } from '../utils/firestorePortal';
 import {
   MAX_SHARED_RESUME_BASE64_CHARS,
   syncResumeProfileToSharedCandidates,
 } from '../utils/sharedPortalFirestore';
+import type { PreAttachedResumeFile } from './ApplyJobModal';
 import { AiPanelSkeleton } from './SkeletonLoaders';
 
 const BUILD_RESUME_DRAFT_KEY = 'vcs_draft_build_resume_v1';
 
 interface BuildResumePageProps {
   candidate: CandidateProfile | null;
+  returnTarget?: 'apply' | 'register' | null;
+  pendingApplyJobTitle?: string | null;
+  onCandidateUpdated?: (candidate: CandidateProfile) => void;
+  onResumeBuilt?: (file: PreAttachedResumeFile) => void;
+  onProceedAfterBuild?: () => void;
   onBackHome: () => void;
 }
 
@@ -46,7 +61,15 @@ interface ResumeFormState {
   careerObjective: string;
 }
 
-export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps) {
+export function BuildResumePage({
+  candidate,
+  returnTarget = null,
+  pendingApplyJobTitle = null,
+  onCandidateUpdated,
+  onResumeBuilt,
+  onProceedAfterBuild,
+  onBackHome,
+}: BuildResumePageProps) {
   const initialDraft = loadFormDraft<ResumeFormState>(BUILD_RESUME_DRAFT_KEY);
   const [form, setForm] = useState<ResumeFormState>({
     fullName: initialDraft?.fullName || candidate?.name || '',
@@ -142,32 +165,36 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
     setError('');
     setDownloadedFileName(null);
 
-    if (!form.fullName.trim()) {
+    const cleanName = form.fullName.trim();
+    const cleanPhone = normalizeMobileInput(form.phone);
+    const cleanEmail = normalizeEmailInput(form.email);
+
+    if (cleanName.length < 2) {
       setError('Please enter your Full Name.');
       return;
     }
-    if (form.phone.replace(/\D/g, '').length < 10) {
-      setError('Please enter a valid 10-digit Phone number.');
+    if (cleanPhone.length !== 10) {
+      setError('Please enter a valid 10-digit Mobile Number. Both Mobile Number and Email ID are mandatory.');
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      setError('Please enter a valid Email address.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid Email ID. Both Mobile Number and Email ID are mandatory.');
       return;
     }
     if (!form.city.trim()) {
-      setError('Please enter your City.');
+      setError('Please enter your Current City.');
       return;
     }
     if (!form.education.trim()) {
-      setError('Please enter your Education details.');
+      setError('Please enter your Education / Qualification details.');
       return;
     }
     if (!form.experience.trim()) {
-      setError('Please enter your Experience details.');
+      setError('Please enter your Experience details (or write Fresher).');
       return;
     }
     if (!form.skills.trim()) {
-      setError('Please enter your Skills.');
+      setError('Please enter your Core Skills.');
       return;
     }
     if (!form.careerObjective.trim()) {
@@ -189,11 +216,9 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
       const contentWidth = pageWidth - marginX * 2;
       let y = 20;
 
-      // Clean white background
       doc.setFillColor(255, 255, 255);
       doc.rect(0, 0, pageWidth, pageHeight, 'F');
 
-      // Subtle Dark Blue top accent bar
       doc.setFillColor(6, 59, 122);
       doc.rect(0, 0, pageWidth, 4, 'F');
 
@@ -206,24 +231,21 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
         }
       };
 
-      // Candidate Name — Dark Blue Heading
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(22);
       doc.setTextColor(6, 59, 122);
-      const nameLines = doc.splitTextToSize(form.fullName.trim(), contentWidth);
+      const nameLines = doc.splitTextToSize(cleanName, contentWidth);
       doc.text(nameLines, marginX, y);
       y += nameLines.length * 8.5 + 1;
 
-      // Contact Row
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10.5);
       doc.setTextColor(51, 65, 85);
-      const contactLine = `${form.phone.trim()}   |   ${form.email.trim()}   |   ${form.city.trim()}`;
+      const contactLine = `+91 ${cleanPhone}   |   ${cleanEmail}   |   ${form.city.trim()}`;
       const contactLines = doc.splitTextToSize(contactLine, contentWidth);
       doc.text(contactLines, marginX, y);
       y += contactLines.length * 5.2 + 4;
 
-      // Hairline Divider
       doc.setDrawColor(6, 59, 122);
       doc.setLineWidth(0.5);
       doc.line(marginX, y, pageWidth - marginX, y);
@@ -263,8 +285,7 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
       );
 
       const safeBaseName =
-        form.fullName
-          .trim()
+        cleanName
           .replace(/[^a-zA-Z0-9]+/g, '_')
           .replace(/^_+|_+$/g, '') || 'Candidate';
       const fileName = `${safeBaseName}_Resume.pdf`;
@@ -276,21 +297,52 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
       doc.save(fileName);
       setDownloadedFileName(fileName);
 
+      const builtResume: PreAttachedResumeFile = {
+        fileName,
+        base64: normalizedPdfBase64,
+        sizeBytes: Math.max(1024, Math.round((normalizedPdfBase64.length * 3) / 4)),
+      };
+      onResumeBuilt?.(builtResume);
+
+      const token = getStoredToken();
+      if (candidate && candidate.role === 'candidate') {
+        if (token && !token.startsWith('static_')) {
+          void uploadCandidateResume(fileName, normalizedPdfBase64)
+            .then((updated) => {
+              onCandidateUpdated?.(updated);
+              void syncUserProfileToFirestore(updated).catch(() => null);
+            })
+            .catch(() => null);
+        } else {
+          const updatedLocal: CandidateProfile = {
+            ...candidate,
+            phone: candidate.phone || cleanPhone,
+            resumeId: candidate.resumeId || candidate.id,
+            resumeFileName: fileName,
+            resumeUpdatedAt: new Date().toISOString(),
+          };
+          setCachedCandidateProfile(updatedLocal);
+          onCandidateUpdated?.(updatedLocal);
+          void syncUserProfileToFirestore(updatedLocal).catch(() => null);
+        }
+      }
+
       void syncResumeProfileToSharedCandidates({
-        name: form.fullName.trim(),
-        email: form.email.trim(),
-        phone: form.phone.trim(),
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
         city: form.city.trim(),
-        postApplied: candidate?.preferredRole || candidate?.designation || parsedSkills[0] || 'Job Seeker',
+        postApplied:
+          candidate?.preferredRole || candidate?.designation || parsedSkills[0] || 'Job Seeker',
         experience: form.experience.trim(),
         qualification: form.education.trim(),
         skills: parsedSkills,
         resumeHeadline: parsedSkills.slice(0, 3).join(' · ') || undefined,
         resumeSummary: form.careerObjective.trim(),
         resumeFullText: [
-          `Candidate: ${form.fullName.trim()}`,
-          `Phone: ${form.phone.trim()}`,
-          `Email: ${form.email.trim()}`,
+          `Candidate: ${cleanName}`,
+          `Phone: ${cleanPhone}`,
+          `Email: ${cleanEmail}`,
           `City: ${form.city.trim()}`,
           `Career Objective: ${form.careerObjective.trim()}`,
           `Experience: ${form.experience.trim()}`,
@@ -310,6 +362,15 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
       setIsGenerating(false);
     }
   };
+
+  const proceedLabel =
+    returnTarget === 'apply'
+      ? pendingApplyJobTitle
+        ? `Continue & Apply for "${pendingApplyJobTitle}"`
+        : 'Continue to Complete Application'
+      : returnTarget === 'register'
+        ? 'Save & Return to Registration'
+        : 'Submit Resume / Apply Now';
 
   return (
     <div className="bg-gradient-to-br from-slate-100 via-[#F4F7FB] to-[#E6EEF8] min-h-[calc(100vh-5rem)] border-b border-slate-200">
@@ -332,19 +393,43 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
 
           <div className="mt-5 max-w-3xl">
             <p className="text-xs sm:text-sm font-semibold text-[#F58220]">
-              Vardhman Consultancy Services · Free Resume Builder
+              JobsNia.com by Vardhman Consultancy Services · 100% Free Resume Builder
             </p>
             <h1 className="mt-1.5 font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white tracking-tight text-balance">
-              Build Resume
+              Build Your Professional Resume
             </h1>
             <p className="mt-2 text-sm sm:text-base text-slate-200 leading-relaxed">
-              Fill in your details below to create a clean, recruiter-ready resume with Dark Blue headings on a crisp white layout and download it instantly as a PDF.
+              Create an ATS-friendly, recruiter-ready PDF resume in under two minutes and attach it directly to your job application or candidate profile.
             </p>
           </div>
         </div>
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+        {returnTarget && (
+          <div className="mb-6 bg-[#063B7A]/8 border border-[#063B7A]/25 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs sm:text-sm text-slate-700">
+              <p className="font-bold text-[#063B7A]">
+                Step 1 of 2: Build Your Resume PDF
+                {pendingApplyJobTitle ? ` · Applying for "${pendingApplyJobTitle}"` : ''}
+              </p>
+              <p className="mt-0.5 text-slate-600">
+                Complete the form below and click <strong>Build &amp; Download Resume PDF</strong>. Your generated PDF will auto-attach so you can return and finish submitting.
+              </p>
+            </div>
+            {downloadedFileName && onProceedAfterBuild && (
+              <button
+                type="button"
+                onClick={onProceedAfterBuild}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0A8E43] hover:bg-[#087537] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <span>{proceedLabel}</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Form Column */}
           <form
@@ -406,7 +491,7 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
                   htmlFor="resume-phone"
                   className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                 >
-                  Phone *
+                  Mobile Number (10-digit) *
                 </label>
                 <div className="relative flex items-center">
                   <Phone
@@ -416,11 +501,15 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
                   <input
                     id="resume-phone"
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={18}
                     required
                     value={form.phone}
-                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, phone: normalizeMobileInput(e.target.value) })
+                    }
                     placeholder="10-digit mobile number"
-                    className="w-full min-h-[46px] pl-10 pr-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                    className="w-full min-h-[46px] pl-10 pr-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 tabular-nums"
                   />
                 </div>
               </div>
@@ -431,7 +520,7 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
                   htmlFor="resume-email"
                   className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                 >
-                  Email *
+                  Email ID *
                 </label>
                 <div className="relative flex items-center">
                   <Mail
@@ -532,7 +621,7 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
                 htmlFor="resume-skills"
                 className="block text-xs font-semibold text-[#063B7A] mb-1.5"
               >
-                Skills * (comma separated)
+                Core Skills * (comma separated)
               </label>
               <div className="relative flex items-center">
                 <Sparkles
@@ -610,9 +699,23 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
             )}
 
             {downloadedFileName && (
-              <div className="p-4 rounded-xl bg-[#0A8E43]/8 border border-[#0A8E43]/30 flex items-center gap-2.5 text-sm font-semibold text-[#0A8E43]">
-                <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
-                <span>Resume downloaded as {downloadedFileName}</span>
+              <div className="p-4 rounded-xl bg-[#0A8E43]/8 border border-[#0A8E43]/30 space-y-3">
+                <div className="flex items-center gap-2.5 text-sm font-semibold text-[#0A8E43]">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Resume generated and downloaded as {downloadedFileName}
+                  </span>
+                </div>
+                {onProceedAfterBuild && (
+                  <button
+                    type="button"
+                    onClick={onProceedAfterBuild}
+                    className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0A8E43] hover:bg-[#087537] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
+                  >
+                    <span>{proceedLabel}</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
               </div>
             )}
 
@@ -623,7 +726,9 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
             >
               <Download className="w-4 h-4" aria-hidden="true" />
               <span>
-                {isGenerating ? 'Generating PDF...' : 'Download Resume As PDF'}
+                {isGenerating
+                  ? 'Generating PDF...'
+                  : 'Build & Download Resume PDF'}
               </span>
             </button>
           </form>
@@ -632,14 +737,13 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
           <div className="lg:col-span-6 lg:sticky lg:top-24">
             <div className="mb-3 flex items-center justify-between">
               <p className="text-xs font-bold uppercase tracking-wider text-[#063B7A]">
-                Resume Preview (Clean White &amp; Dark Blue)
+                Live Resume Preview (Clean White &amp; Dark Blue)
               </p>
             </div>
 
             <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xl overflow-hidden">
               <div className="h-2 w-full bg-[#063B7A]" aria-hidden="true" />
               <div className="p-6 sm:p-8 space-y-6">
-                {/* Dark Blue Name Heading */}
                 <header className="pb-4 border-b border-[#063B7A]/30">
                   <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-[#063B7A] tracking-tight break-words">
                     {form.fullName.trim() || 'Your Full Name'}
@@ -647,7 +751,7 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
 
                   <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-sm text-slate-700">
                     <span className="tabular-nums">
-                      {form.phone.trim() || 'Phone Number'}
+                      {form.phone.trim() || '10-Digit Mobile Number'}
                     </span>
                     <span aria-hidden="true" className="text-slate-300">
                       |
@@ -662,7 +766,6 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
                   </div>
                 </header>
 
-                {/* Career Objective */}
                 <section>
                   <h3 className="font-display text-sm font-bold uppercase tracking-wide text-[#063B7A] pb-1.5 border-b border-slate-200">
                     Career Objective
@@ -673,7 +776,6 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
                   </p>
                 </section>
 
-                {/* Experience */}
                 <section>
                   <h3 className="font-display text-sm font-bold uppercase tracking-wide text-[#063B7A] pb-1.5 border-b border-slate-200">
                     Experience
@@ -684,18 +786,16 @@ export function BuildResumePage({ candidate, onBackHome }: BuildResumePageProps)
                   </p>
                 </section>
 
-                {/* Education */}
                 <section>
                   <h3 className="font-display text-sm font-bold uppercase tracking-wide text-[#063B7A] pb-1.5 border-b border-slate-200">
                     Education
                   </h3>
                   <p className="mt-2.5 text-sm text-slate-700 leading-relaxed whitespace-pre-line">
                     {form.education.trim() ||
-                      'Your degree, college/university, and year will appear here.'}
+                      'Your degree, college/university, and passing year will appear here.'}
                   </p>
                 </section>
 
-                {/* Skills */}
                 <section>
                   <h3 className="font-display text-sm font-bold uppercase tracking-wide text-[#063B7A] pb-1.5 border-b border-slate-200">
                     Skills

@@ -939,8 +939,8 @@ export function DashboardPage({
                       </span>
                     </p>
                   ) : (
-                    <p className="mt-1 text-sm text-slate-600">
-                      No resume uploaded yet. Upload your resume (PDF, DOC, DOCX) to apply quickly.
+                    <p className="mt-1 text-sm font-medium text-[#D96B0C]">
+                      No resume uploaded yet. Upload your CV (PDF, DOC, DOCX) or click &ldquo;Build Resume&rdquo; — a resume is mandatory to submit job applications.
                     </p>
                   )}
 
@@ -1029,6 +1029,7 @@ export function DashboardPage({
         onApplicationsAdded={onApplicationsAdded}
         onSelectJob={onSelectJob}
         onOpenSkillTest={(topic) => onOpenSkillTest?.(topic)}
+        onGoToBuildResume={onGoToBuildResume}
       />
 
       {/* Complete A-to-Z Candidate Registration & Profile Form */}
@@ -2007,7 +2008,7 @@ export function DashboardPage({
                 <HeartHandshake className="w-5 h-5 text-[#0A8E43] shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="text-xs sm:text-sm text-slate-600">
                   <p className="font-semibold text-[#063B7A]">
-                    Our Services Is 100% FREE · Transparent Process Since 2012
+                    100% Free for Job Seekers · Transparent Recruitment Since 2012
                   </p>
                   <p className="mt-0.5">
                     Need assistance? Email{' '}

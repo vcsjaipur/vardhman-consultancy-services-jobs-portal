@@ -3,7 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import { auth, ensureVerifiedGoogleUser, googleProvider } from './firebase';
 import { AboutUsPage } from './components/AboutUsPage';
 import { AdminDashboardPage } from './components/AdminDashboardPage';
-import { ApplyJobModal } from './components/ApplyJobModal';
+import { ApplyJobModal, PreAttachedResumeFile } from './components/ApplyJobModal';
 import { BuildResumePage } from './components/BuildResumePage';
 import { CongratulationsPage } from './components/CongratulationsPage';
 import { ContactUsPage } from './components/ContactUsPage';
@@ -49,6 +49,7 @@ import {
 } from './utils/adminErrorTracker';
 import {
   addInsightComment,
+  ApiRequestError,
   createInsightPost,
   deleteCandidateSearchHistory,
   deleteInsightComment,
@@ -93,6 +94,7 @@ import {
 } from './utils/firestorePortal';
 import { updateSeoForRoute } from './utils/seoManager';
 import {
+  checkCrossRoleConflictInSharedPortal,
   fetchSharedActiveJobs,
   fetchSharedCandidatesAsApplications,
   fetchSharedCompanyRequirements,
@@ -399,6 +401,14 @@ export default function App() {
     mode: 'apply-job',
     job: null,
   });
+  const [builtResumeFile, setBuiltResumeFile] = useState<PreAttachedResumeFile | null>(
+    null
+  );
+  const [buildResumeReturnContext, setBuildResumeReturnContext] = useState<{
+    target: 'apply' | 'register';
+    job: JobListing | null;
+    mode: 'apply-job' | 'submit-resume';
+  } | null>(null);
 
   const [pendingApplyJob, setPendingApplyJob] = useState<JobListing | null>(null);
   const [pendingPostJob, setPendingPostJob] = useState(false);
@@ -715,13 +725,34 @@ export default function App() {
             }
           );
         })
-        .catch(() => {
-          return resolveGoogleUserProfileFromFirestore(firebaseUser, targetRole)
-            .then((profile) => {
-              setCachedCandidateProfile(profile);
-              setCandidate(profile);
-            })
-            .catch(() => {});
+        .catch(async (err) => {
+          if (
+            err instanceof ApiRequestError &&
+            (err.code === 'ROLE_CONFLICT' || err.status === 409)
+          ) {
+            setStoredToken(null);
+            await signOut(auth).catch(() => {});
+            return;
+          }
+          try {
+            const conflict = await checkCrossRoleConflictInSharedPortal({
+              email,
+              targetRole,
+            });
+            if (conflict && email !== 'cvforvcs@gmail.com') {
+              setStoredToken(null);
+              await signOut(auth).catch(() => {});
+              return;
+            }
+            const profile = await resolveGoogleUserProfileFromFirestore(
+              firebaseUser,
+              targetRole
+            );
+            setCachedCandidateProfile(profile);
+            setCandidate(profile);
+          } catch {
+            // Keep unauthenticated if cross-role or Firestore lookup blocks
+          }
         })
         .finally(() => {
           restoringGoogleRef.current = false;
@@ -1495,6 +1526,8 @@ export default function App() {
     setAutoApproveEnabled(false);
     setPendingApplyJob(null);
     setPendingPostJob(false);
+    setBuiltResumeFile(null);
+    setBuildResumeReturnContext(null);
     loadInsightsFeed();
     navigateToHome();
   };
@@ -1755,9 +1788,20 @@ export default function App() {
             key={registerDefaultRole}
             defaultRole={registerDefaultRole}
             pendingJobTitle={pendingApplyJob?.title || null}
+            preAttachedResume={builtResumeFile}
             onSuccess={(user, initialJob) => handleAuthSuccess(user, 'register', initialJob)}
             onBrowseJobs={(user) => handleAuthSuccess(user, 'register-browse')}
-            onGoToLogin={() => handleNavigateLogin(registerDefaultRole)}
+            onGoToBuildResume={() => {
+              setBuildResumeReturnContext({
+                target: 'register',
+                job: null,
+                mode: 'apply-job',
+              });
+              handleNavigateBuildResume();
+            }}
+            onGoToLogin={(targetRole) =>
+              handleNavigateLogin(targetRole || registerDefaultRole)
+            }
             onBackHome={() => navigateToHome()}
           />
         )}
@@ -1767,8 +1811,19 @@ export default function App() {
             key={loginPortalRole}
             portalRole={loginPortalRole}
             pendingJobTitle={pendingApplyJob?.title || null}
+            preAttachedResume={builtResumeFile}
             onSuccess={(user) => handleAuthSuccess(user, 'login')}
-            onGoToRegister={() => handleNavigateRegister(loginPortalRole)}
+            onGoToRegister={(targetRole) =>
+              handleNavigateRegister(targetRole || loginPortalRole)
+            }
+            onGoToBuildResume={() => {
+              setBuildResumeReturnContext({
+                target: 'register',
+                job: null,
+                mode: 'apply-job',
+              });
+              handleNavigateBuildResume();
+            }}
             onBackHome={() => navigateToHome()}
           />
         )}
@@ -1816,6 +1871,7 @@ export default function App() {
             applications={employerApplications}
             isLoading={isLoadingEmployerJobs}
             isLoadingApplications={isLoadingEmployerApplications}
+            onCandidateUpdated={setCandidate}
             onPostNewJob={handlePostJobAction}
             onJobPosted={handleJobPosted}
             onSelectJob={handleSelectJob}
@@ -1864,6 +1920,40 @@ export default function App() {
         {currentPage === 'build-resume' && (
           <BuildResumePage
             candidate={candidate}
+            returnTarget={buildResumeReturnContext?.target || null}
+            pendingApplyJobTitle={buildResumeReturnContext?.job?.title || null}
+            onCandidateUpdated={setCandidate}
+            onResumeBuilt={(file) => setBuiltResumeFile(file)}
+            onProceedAfterBuild={() => {
+              const ctx = buildResumeReturnContext;
+              setBuildResumeReturnContext(null);
+              if (ctx?.target === 'register') {
+                handleNavigateRegister('candidate');
+                return;
+              }
+              if (ctx?.target === 'apply') {
+                if (ctx.job) {
+                  handleSelectJob(ctx.job.id);
+                } else {
+                  navigateToHome();
+                }
+                setApplyModalState({
+                  isOpen: true,
+                  mode: ctx.mode,
+                  job: ctx.job,
+                });
+                return;
+              }
+              if (candidate?.role === 'candidate') {
+                setApplyModalState({
+                  isOpen: true,
+                  mode: 'submit-resume',
+                  job: null,
+                });
+              } else {
+                handleNavigateRegister('candidate');
+              }
+            }}
             onBackHome={() => navigateToHome()}
           />
         )}
@@ -1933,6 +2023,7 @@ export default function App() {
         mode={applyModalState.mode}
         job={applyModalState.job}
         candidate={candidate}
+        preAttachedResume={builtResumeFile}
         onClose={() =>
           setApplyModalState((prev) => ({
             ...prev,
@@ -1940,6 +2031,12 @@ export default function App() {
           }))
         }
         onApplicationSubmitted={handleApplicationSubmitted}
+        onNeedBuildResume={({ job, mode }) => {
+          setBuildResumeReturnContext({ target: 'apply', job, mode });
+          setApplyModalState((prev) => ({ ...prev, isOpen: false }));
+          handleNavigateBuildResume();
+        }}
+        onCandidateUpdated={setCandidate}
         onGoToDashboard={() => {
           setApplyModalState((prev) => ({ ...prev, isOpen: false }));
           navigateToHashPage('dashboard', '#dashboard');

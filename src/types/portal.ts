@@ -373,6 +373,8 @@ export interface JobApplication {
   applicantName: string;
   applicantEmail: string;
   applicantPhone: string;
+  applicantPhotoUrl?: string | null;
+  applicationCompleteness?: number;
   city?: string;
   qualificationExperience?: string;
   resumeSummary?: string;

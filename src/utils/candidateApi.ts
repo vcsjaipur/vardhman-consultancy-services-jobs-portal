@@ -64,13 +64,21 @@ export class ApiRequestError extends Error {
   status: number;
   code?: string;
   field?: string;
+  existingRole?: UserRole;
 
-  constructor(message: string, status: number, code?: string, field?: string) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    field?: string,
+    existingRole?: UserRole
+  ) {
     super(message);
     this.name = 'ApiRequestError';
     this.status = status;
     this.code = code;
     this.field = field;
+    this.existingRole = existingRole;
   }
 }
 
@@ -257,7 +265,12 @@ async function apiRequest<T>(
         : 'Request failed. Please try again.';
     const code = typeof data.code === 'string' ? data.code : undefined;
     const field = typeof data.field === 'string' ? data.field : undefined;
-    throw new ApiRequestError(message, response.status, code, field);
+    const existingRoleRaw = typeof data.existingRole === 'string' ? data.existingRole : undefined;
+    const existingRole: UserRole | undefined =
+      existingRoleRaw === 'candidate' || existingRoleRaw === 'employer' || existingRoleRaw === 'admin'
+        ? existingRoleRaw
+        : undefined;
+    throw new ApiRequestError(message, response.status, code, field, existingRole);
   }
   return data as T;
 }
@@ -304,6 +317,7 @@ export interface RegisterPayload {
   academicDetails?: AcademicEntry[];
   workExperience?: WorkExperienceEntry[];
   termsAccepted?: boolean;
+  employerAttested?: boolean;
 }
 
 export interface AccountStatusResponse {
@@ -397,7 +411,8 @@ export async function loginCandidateWithPin(
 
 export async function sendAuthOtp(
   target: string,
-  purpose: 'register' | 'login' | 'reset'
+  purpose: 'register' | 'login' | 'reset',
+  role?: UserRole
 ): Promise<{
   sent: boolean;
   targetDisplay: string;
@@ -417,7 +432,11 @@ export async function sendAuthOtp(
     '/api/auth/otp/send',
     {
       method: 'POST',
-      body: JSON.stringify({ target: normalizeLoginIdentifier(target), purpose }),
+      body: JSON.stringify({
+        target: normalizeLoginIdentifier(target),
+        purpose,
+        ...(role ? { role } : {}),
+      }),
     },
     false
   );
@@ -477,8 +496,16 @@ export async function resetCandidateCredentials(payload: {
 export async function loginWithGoogleToken(
   idToken: string,
   preferredRole: UserRole = 'candidate'
-): Promise<{ token: string; candidate: CandidateProfile }> {
-  const result = await apiRequest<{ token: string; candidate: CandidateProfile }>(
+): Promise<{
+  token: string;
+  candidate: CandidateProfile;
+  requiresProfileCompletion?: boolean;
+}> {
+  const result = await apiRequest<{
+    token: string;
+    candidate: CandidateProfile;
+    requiresProfileCompletion?: boolean;
+  }>(
     '/api/auth/google',
     {
       method: 'POST',
@@ -530,6 +557,8 @@ export interface UpdateCandidateProfilePayload {
   email: string;
   phone: string;
   city: string;
+  companyName?: string;
+  fullAddress?: string;
   districtCity?: string;
   state?: string;
   pinCode?: string;
@@ -610,6 +639,9 @@ export interface SubmitApplicationPayload {
   applicantName: string;
   applicantEmail: string;
   applicantPhone: string;
+  applicantPhotoBase64?: string;
+  applicationCompleteness?: number;
+  autoApplied?: boolean;
   useProfileResume?: boolean;
   resumeFileName?: string;
   resumeBase64?: string;
@@ -652,12 +684,15 @@ export async function submitJobApplication(
         applicantName: payload.applicantName,
         applicantEmail: payload.applicantEmail,
         applicantPhone: payload.applicantPhone,
+        applicantPhotoUrl: payload.applicantPhotoBase64 || null,
+        applicationCompleteness: payload.applicationCompleteness,
         resumeId: payload.id || 'offline_resume',
         resumeFileName: payload.resumeFileName || 'resume.pdf',
         resumeBase64: payload.resumeBase64,
         termsAccepted: payload.termsAccepted ?? true,
         appliedAt: new Date().toISOString(),
         status: 'Submitted',
+        autoApplied: payload.autoApplied,
         source: 'applications',
       };
     }
@@ -679,6 +714,8 @@ export interface PublicApplicationPayload {
   applicantName: string;
   applicantEmail: string;
   applicantPhone: string;
+  applicantPhotoBase64?: string;
+  applicationCompleteness?: number;
   resumeFileName: string;
   resumeBase64: string;
   termsAccepted: boolean;
@@ -724,6 +761,8 @@ export async function submitPublicApplication(
         applicantName: payload.applicantName,
         applicantEmail: payload.applicantEmail,
         applicantPhone: payload.applicantPhone,
+        applicantPhotoUrl: payload.applicantPhotoBase64 || null,
+        applicationCompleteness: payload.applicationCompleteness,
         resumeId: payload.id || 'offline_resume',
         resumeFileName: payload.resumeFileName,
         resumeBase64: payload.resumeBase64,
@@ -818,6 +857,7 @@ export interface PostJobPayload {
   qualification?: string;
   openings?: number;
   autoApprove?: boolean;
+  employerAttested?: boolean;
 }
 
 export async function postEmployerJob(
@@ -876,12 +916,13 @@ export interface PublicCompanyRequirementPayload {
   companyName: string;
   contactPerson: string;
   phone: string;
-  email?: string;
+  email: string;
   city: string;
   postRequired: string;
   salary: string;
   vacancyCount: number;
   jobDescription: string;
+  employerAttested?: boolean;
 }
 
 export async function submitPublicCompanyRequirement(
@@ -1168,6 +1209,61 @@ export async function readImageFileAsBase64(
     base64,
     sizeBytes: file.size,
   };
+}
+
+export async function compressPhotoFileToDataUrl(
+  file: File,
+  maxDimension = 480,
+  quality = 0.82
+): Promise<{ fileName: string; base64: string }> {
+  const { fileName, base64 } = await readImageFileAsBase64(file);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxDimension / Math.max(img.width || 1, img.height || 1));
+        const targetWidth = Math.max(1, Math.round((img.width || maxDimension) * scale));
+        const targetHeight = Math.max(1, Math.round((img.height || maxDimension) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ fileName, base64 });
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        resolve({
+          fileName: fileName.replace(/\.[a-z0-9]+$/i, '.jpg'),
+          base64: compressed.length < base64.length ? compressed : base64,
+        });
+      } catch {
+        resolve({ fileName, base64 });
+      }
+    };
+    img.onerror = () => resolve({ fileName, base64 });
+    img.src = base64;
+  });
+}
+
+export function captureVideoFrameToDataUrl(
+  video: HTMLVideoElement,
+  maxDimension = 480,
+  quality = 0.84
+): string {
+  const width = video.videoWidth || 640;
+  const height = video.videoHeight || 480;
+  const scale = Math.min(1, maxDimension / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Unable to capture photo from camera stream.');
+  }
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', quality);
 }
 
 export async function fetchInsightPosts(): Promise<InsightPost[]> {

@@ -23,6 +23,7 @@ import {
   FirestoreSubscriptionError,
   JobApplication,
   JobListing,
+  UserRole,
 } from '../types/portal';
 import { buildFirestoreSubscriptionError } from './adminErrorTracker';
 import { CONFIDENTIAL_COMPANY_LABEL } from './jobHelpers';
@@ -276,6 +277,8 @@ export interface SharedCandidateSubmissionInput {
   resumeBase64: string;
   resumeSummary?: string;
   resumeFullText?: string;
+  applicantPhotoBase64?: string;
+  applicationCompleteness?: number;
 }
 
 export interface SharedResumeProfileInput {
@@ -306,6 +309,7 @@ export interface SharedCompanyRequirementInput {
   companyName: string;
   contactPerson: string;
   phone: string;
+  email?: string;
   city: string;
   postRequired: string;
   salary: string;
@@ -586,6 +590,13 @@ export async function submitCandidateApplicationToSharedPortal(
     8000
   );
 
+  const rawPhoto = String(input.applicantPhotoBase64 ?? '');
+  const photoBase64 = rawPhoto.length <= 180000 ? rawPhoto : '';
+  const completeness =
+    typeof input.applicationCompleteness === 'number'
+      ? Math.max(0, Math.min(100, Math.round(input.applicationCompleteness)))
+      : undefined;
+
   const applicationPayload = {
     id: appId,
     candidateId: candId,
@@ -597,6 +608,8 @@ export async function submitCandidateApplicationToSharedPortal(
     resumeFileName,
     resumeFileType: 'pdf',
     resumeBase64,
+    ...(photoBase64 ? { applicantPhotoBase64: photoBase64 } : {}),
+    ...(completeness !== undefined ? { applicationCompleteness: completeness } : {}),
     status: 'new',
   };
 
@@ -626,6 +639,7 @@ export async function submitCandidateApplicationToSharedPortal(
     uploadedFileName: resumeFileName,
     uploadedFileType: 'pdf',
     uploadedFileBase64: resumeBase64,
+    ...(photoBase64 ? { photoDataUrl: photoBase64 } : {}),
     activeDaysAgo: 0,
     sourcePortal: 'job_portal',
   };
@@ -797,7 +811,8 @@ export async function submitCompanyRequirementToSharedPortal(
     id: reqId,
     companyName: trimToMax(input.companyName, 180),
     contactPerson: trimToMax(input.contactPerson, 140),
-    phone: trimToMax(input.phone, 30, 'Not provided'),
+    phone: trimToMax(input.phone, 30),
+    email: trimToMax(input.email?.toLowerCase(), 160),
     city: trimToMax(input.city, 140, 'Pan India'),
     postRequired: trimToMax(input.postRequired, 180),
     salary: trimToMax(input.salary, 80, 'Negotiable'),
@@ -899,6 +914,14 @@ function mapSharedApplicationDocs(
       applicantName: String(d.name || cand?.fullName || ''),
       applicantEmail: String(cand?.email || ''),
       applicantPhone: String(d.phone || cand?.phone || ''),
+      applicantPhotoUrl:
+        typeof d.applicantPhotoBase64 === 'string' && d.applicantPhotoBase64
+          ? d.applicantPhotoBase64
+          : typeof cand?.photoDataUrl === 'string' && cand.photoDataUrl
+            ? cand.photoDataUrl
+            : undefined,
+      applicationCompleteness:
+        typeof d.applicationCompleteness === 'number' ? d.applicationCompleteness : undefined,
       resumeId: String(d.id || snap.id),
       resumeFileName: String(d.resumeFileName || cand?.uploadedFileName || 'resume.pdf'),
       resumeBase64:
@@ -1240,5 +1263,79 @@ export function subscribeSharedCandidatesAsApplications(
       );
     }
   );
+}
+
+function normalizePhone10(raw: unknown): string {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+export async function checkCrossRoleConflictInSharedPortal(params: {
+  email?: string;
+  phone?: string;
+  targetRole: UserRole;
+}): Promise<{
+  existingRole: 'candidate' | 'employer';
+  field: 'email' | 'phone';
+  message: string;
+} | null> {
+  if (params.targetRole === 'admin') return null;
+  const cleanEmail = String(params.email || '').trim().toLowerCase();
+  const cleanPhone = normalizePhone10(params.phone);
+  if (!cleanEmail && cleanPhone.length !== 10) return null;
+
+  try {
+    if (params.targetRole === 'candidate') {
+      const reqSnap = await getDocs(collection(sharedDb, 'company_requirements'));
+      for (const snap of reqSnap.docs) {
+        const d = snap.data();
+        const docEmail = String(d.email || d.recruiterEmail || '').trim().toLowerCase();
+        const docPhone = normalizePhone10(d.phone || d.recruiterPhone);
+        if (cleanEmail && docEmail && docEmail === cleanEmail) {
+          return {
+            existingRole: 'employer',
+            field: 'email',
+            message:
+              'This Email ID is already registered under an Employer account. The same Email ID cannot be used for both Candidate and Employer portals.',
+          };
+        }
+        if (cleanPhone.length === 10 && docPhone.length === 10 && docPhone === cleanPhone) {
+          return {
+            existingRole: 'employer',
+            field: 'phone',
+            message:
+              'This Mobile Number is already registered under an Employer account. The same Mobile Number cannot be used for both Candidate and Employer portals.',
+          };
+        }
+      }
+    } else {
+      const candSnap = await getDocs(collection(sharedDb, 'candidates'));
+      for (const snap of candSnap.docs) {
+        const d = snap.data();
+        const docEmail = String(d.email || '').trim().toLowerCase();
+        const docPhone = normalizePhone10(d.phone);
+        if (cleanEmail && docEmail && docEmail === cleanEmail) {
+          return {
+            existingRole: 'candidate',
+            field: 'email',
+            message:
+              'This Email ID is already registered under a Candidate account. The same Email ID cannot be used for both Candidate and Employer portals.',
+          };
+        }
+        if (cleanPhone.length === 10 && docPhone.length === 10 && docPhone === cleanPhone) {
+          return {
+            existingRole: 'candidate',
+            field: 'phone',
+            message:
+              'This Mobile Number is already registered under a Candidate account. The same Mobile Number cannot be used for both Candidate and Employer portals.',
+          };
+        }
+      }
+    }
+  } catch {
+    // Non-blocking fallback when offline or restricted
+  }
+
+  return null;
 }
 

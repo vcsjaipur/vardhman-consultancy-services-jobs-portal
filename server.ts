@@ -179,6 +179,9 @@ interface StoredApplication {
   applicantName: string;
   applicantEmail: string;
   applicantPhone: string;
+  applicantPhotoFileName?: string | null;
+  applicantPhotoUrl?: string | null;
+  applicationCompleteness?: number;
   resumeId: string;
   resumeFileName: string;
   termsAccepted?: boolean;
@@ -1115,6 +1118,78 @@ function findUserByIdentifier(candidates: StoredCandidate[], rawIdentifier: stri
   return undefined;
 }
 
+function findCrossRoleConflict(
+  candidates: StoredCandidate[],
+  email: string,
+  mobile10: string,
+  targetRole: UserRole,
+  excludeCandidateId?: string
+): { matched: StoredCandidate; field: 'email' | 'phone'; existingRole: UserRole } | null {
+  const emailNorm = normalizeEmail(email);
+  const phoneNorm = normalizeMobileNumber(mobile10);
+
+  for (const cand of candidates) {
+    if (excludeCandidateId && cand.id === excludeCandidateId) continue;
+    const candRole: UserRole = (cand.role || 'candidate') as UserRole;
+    if (candRole === targetRole) continue;
+    if (targetRole === 'admin' && emailNorm === DESIGNATED_ADMIN_EMAIL) continue;
+
+    if (emailNorm && normalizeEmail(cand.email) === emailNorm) {
+      return { matched: cand, field: 'email', existingRole: candRole };
+    }
+    if (phoneNorm.length === 10 && normalizeMobileNumber(cand.phone) === phoneNorm) {
+      return { matched: cand, field: 'phone', existingRole: candRole };
+    }
+  }
+  return null;
+}
+
+function formatRoleLabel(role: UserRole): string {
+  if (role === 'employer') return 'Employer';
+  if (role === 'admin') return 'Admin';
+  return 'Candidate';
+}
+
+function resolvePhotoAttachment(
+  photoFileName: string | null | undefined
+): Array<{ filename: string; path: string }> {
+  if (!photoFileName || !/^[a-zA-Z0-9_]+\.(png|jpg|jpeg|webp|gif)$/.test(photoFileName)) {
+    return [];
+  }
+  const target = path.join(PROFILE_PHOTOS_DIR, photoFileName);
+  if (fs.existsSync(target)) {
+    return [{ filename: `applicant_${photoFileName}`, path: target }];
+  }
+  return [];
+}
+
+function calculateServerApplicationCompleteness(params: {
+  applicantName: string;
+  applicantEmail: string;
+  mobile10: string;
+  city: string;
+  qualificationExperience: string;
+  jobTitle: string;
+  resumeSummary: string;
+  hasPhoto: boolean;
+  hasResume: boolean;
+  termsAccepted: boolean;
+}): number {
+  const checks = [
+    params.applicantName.trim().length >= 2,
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(params.applicantEmail),
+    params.mobile10.length === 10,
+    params.city.trim().length >= 2,
+    params.qualificationExperience.trim().length >= 2,
+    params.jobTitle.trim().length >= 2,
+    params.resumeSummary.trim().length >= 10,
+    params.hasPhoto,
+    params.hasResume,
+    params.termsAccepted,
+  ];
+  return Math.round((checks.filter(Boolean).length / checks.length) * 100);
+}
+
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   const authHeader = req.headers.authorization;
   const bearer =
@@ -1404,6 +1479,12 @@ async function startServer() {
     }
 
     const db = readDb();
+    const requestedRoleRaw = String(body.role ?? '').trim().toLowerCase();
+    const requestedRole: UserRole | null =
+      requestedRoleRaw === 'employer' || requestedRoleRaw === 'candidate' || requestedRoleRaw === 'admin'
+        ? requestedRoleRaw
+        : null;
+
     let matched: StoredCandidate | undefined;
     if (purpose === 'login' || purpose === 'reset') {
       matched = findUserByIdentifier(db.candidates, targetRaw);
@@ -1417,8 +1498,18 @@ async function startServer() {
     } else if (purpose === 'register') {
       const existing = findUserByIdentifier(db.candidates, targetRaw);
       if (existing) {
+        const existingRole: UserRole = (existing.role || 'candidate') as UserRole;
+        if (requestedRole && existingRole !== requestedRole) {
+          res.status(409).json({
+            error: `This ${target.type === 'email' ? 'email address' : 'mobile number'} is already registered as a ${formatRoleLabel(existingRole)} account. Candidate and Employer dashboards cannot share the same email or mobile number.`,
+            code: 'ROLE_CONFLICT',
+            existingRole,
+            field: target.type,
+          });
+          return;
+        }
         res.status(409).json({
-          error: 'You are already registered with this mobile number or email.',
+          error: 'An account is already registered with this mobile number or email address. Please sign in instead.',
           code: 'ALREADY_REGISTERED',
         });
         return;
@@ -1567,15 +1658,16 @@ async function startServer() {
         return;
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        res.status(400).json({ error: 'Please enter a valid Email ID.' });
+        res.status(400).json({ error: 'Please enter a valid Email Address.' });
         return;
       }
-      if (effectiveRole === 'candidate' && mobile10.length !== 10) {
-        res.status(400).json({ error: 'Please enter a valid 10-digit Mobile Number.' });
-        return;
-      }
-      if (effectiveRole !== 'candidate' && mobile10.length > 0 && mobile10.length !== 10) {
-        res.status(400).json({ error: 'Please enter a valid 10-digit Mobile Number.' });
+      if (mobile10.length !== 10) {
+        res.status(400).json({
+          error:
+            effectiveRole === 'employer'
+              ? 'A valid 10-digit Corporate / HR Mobile Number is mandatory for Employer registration.'
+              : 'Please enter a valid 10-digit Mobile Number.',
+        });
         return;
       }
       if (password.length < 6) {
@@ -1588,19 +1680,39 @@ async function startServer() {
       }
       if (effectiveRole === 'employer') {
         if (!companyName) {
-          res.status(400).json({ error: 'Company Name is required.' });
+          res.status(400).json({ error: 'Registered Company Name is required.' });
           return;
         }
         if (!fullAddress) {
-          res.status(400).json({ error: 'Full Address is required.' });
+          res.status(400).json({ error: 'Complete Office Address is required.' });
+          return;
+        }
+        if (body.employerAttested === false) {
+          res.status(400).json({
+            error:
+              'Please confirm that you represent a verified corporate organization or authorized HR team.',
+          });
           return;
         }
       }
 
       const db = readDb();
+      const crossRoleConflict = findCrossRoleConflict(db.candidates, email, mobile10, effectiveRole);
+      if (crossRoleConflict) {
+        const conflictRoleLabel = formatRoleLabel(crossRoleConflict.existingRole);
+        const fieldLabel = crossRoleConflict.field === 'email' ? 'email address' : 'mobile number';
+        res.status(409).json({
+          error: `This ${fieldLabel} is already registered under a ${conflictRoleLabel} account. Candidate and Employer dashboards require separate mobile numbers and email addresses.`,
+          code: 'ROLE_CONFLICT',
+          field: crossRoleConflict.field,
+          existingRole: crossRoleConflict.existingRole,
+        });
+        return;
+      }
+
       if (db.candidates.some((c) => normalizeEmail(c.email) === email)) {
         res.status(409).json({
-          error: 'You are already registered with this email address.',
+          error: 'An account is already registered with this email address. Please sign in to continue.',
           code: 'ALREADY_REGISTERED',
           field: 'email',
         });
@@ -1612,7 +1724,7 @@ async function startServer() {
         db.candidates.some((c) => normalizeMobileNumber(c.phone) === mobile10)
       ) {
         res.status(409).json({
-          error: 'You are already registered with this mobile number.',
+          error: 'An account is already registered with this mobile number. Please sign in to continue.',
           code: 'ALREADY_REGISTERED',
           field: 'phone',
         });
@@ -1623,7 +1735,21 @@ async function startServer() {
       let resumeFileName: string | null = null;
       let resumeUpdatedAt: string | null = null;
 
-      if (effectiveRole === 'candidate' || resumeBase64) {
+      if (effectiveRole === 'candidate') {
+        if (!resumeBase64) {
+          res.status(400).json({
+            error:
+              'A resume is mandatory to complete Candidate registration. Please upload your Resume or click Build Resume first.',
+            code: 'RESUME_REQUIRED',
+            field: 'resume',
+          });
+          return;
+        }
+        const saved = savePdfFromBase64(resumeFileNameRaw, resumeBase64);
+        resumeId = saved.resumeId;
+        resumeFileName = saved.resumeFileName;
+        resumeUpdatedAt = new Date().toISOString();
+      } else if (resumeBase64) {
         const saved = savePdfFromBase64(resumeFileNameRaw, resumeBase64);
         resumeId = saved.resumeId;
         resumeFileName = saved.resumeFileName;
@@ -1788,6 +1914,7 @@ async function startServer() {
           `Full Address: ${fullAddress}`,
           `Official Email ID: ${email}`,
           `Contact Person Name: ${name}`,
+          `Mobile Number: ${mobile10}`,
           ...(jdFileName ? [`Attached JD File: ${jdFileName}`] : []),
           '',
           '=== CURRENT REQUIREMENTS / JOB DESCRIPTION ===',
@@ -2218,11 +2345,29 @@ async function startServer() {
           role: 'admin',
         };
         writeDb(db);
+      } else if (!isDesignatedAdmin) {
+        const existingRole: UserRole = (db.candidates[idx].role || 'candidate') as UserRole;
+        if (existingRole !== preferredRole) {
+          res.status(409).json({
+            error: `This Google account is already registered as a ${formatRoleLabel(existingRole)} account. Candidate and Employer dashboards cannot share the same email address.`,
+            code: 'ROLE_CONFLICT',
+            field: 'email',
+            existingRole,
+          });
+          return;
+        }
       }
 
       const matched = db.candidates[idx];
+      const matchedRole: UserRole = (matched.role || 'candidate') as UserRole;
+      const requiresProfileCompletion =
+        matchedRole !== 'admin' &&
+        (normalizeMobileNumber(matched.phone).length !== 10 ||
+          (matchedRole === 'employer'
+            ? !matched.companyName?.trim() || !matched.fullAddress?.trim()
+            : !matched.resumeFileName?.trim()));
       const token = signToken(matched.id);
-      res.json({ token, candidate: toPublicCandidate(matched) });
+      res.json({ token, candidate: toPublicCandidate(matched), requiresProfileCompletion });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Unable to complete Google sign-in.',
@@ -2418,6 +2563,17 @@ async function startServer() {
     }
 
     const db = readDb();
+    const profileConflict = findCrossRoleConflict(db.candidates, email, mobile10, role, existing.id);
+    if (profileConflict) {
+      res.status(409).json({
+        error: `This ${profileConflict.field === 'email' ? 'email address' : 'mobile number'} is already registered under a ${formatRoleLabel(profileConflict.existingRole)} account. Candidate and Employer dashboards cannot share the same email or mobile number.`,
+        code: 'ROLE_CONFLICT',
+        field: profileConflict.field,
+        existingRole: profileConflict.existingRole,
+      });
+      return;
+    }
+
     if (
       db.candidates.some(
         (c) => c.id !== existing.id && normalizeEmail(c.email) === email
@@ -2425,6 +2581,8 @@ async function startServer() {
     ) {
       res.status(409).json({
         error: 'This email address is already registered with another account.',
+        code: 'ALREADY_REGISTERED',
+        field: 'email',
       });
       return;
     }
@@ -2435,6 +2593,8 @@ async function startServer() {
     ) {
       res.status(409).json({
         error: 'This mobile number is already registered with another account.',
+        code: 'ALREADY_REGISTERED',
+        field: 'phone',
       });
       return;
     }
@@ -2479,6 +2639,8 @@ async function startServer() {
       phone: mobile10,
       city,
       districtCity: districtCity || city,
+      companyName: optStr(body.companyName, existing.companyName),
+      fullAddress: optStr(body.fullAddress, existing.fullAddress),
       experience: experience || db.candidates[idx].experience,
       dob: optStr(body.dob, existing.dob),
       state: optStr(body.state, existing.state),
@@ -2744,6 +2906,8 @@ async function startServer() {
       const applicantName = String(body.applicantName ?? '').trim();
       const applicantEmail = normalizeEmail(body.applicantEmail);
       const applicantPhone = String(body.applicantPhone ?? '').trim();
+      const mobile10 = normalizeMobileNumber(applicantPhone);
+      const applicantPhotoBase64 = String(body.applicantPhotoBase64 ?? '').trim();
       const resumeFileNameRaw = String(body.resumeFileName ?? '').trim();
       const resumeBase64 = String(body.resumeBase64 ?? '').trim();
       const termsAccepted = body.termsAccepted === true;
@@ -2760,7 +2924,7 @@ async function startServer() {
         res.status(400).json({ error: 'Please enter a valid email address.' });
         return;
       }
-      if (applicantPhone.replace(/\D/g, '').length < 10) {
+      if (mobile10.length !== 10) {
         res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
         return;
       }
@@ -2775,12 +2939,55 @@ async function startServer() {
         return;
       }
       if (!resumeBase64 || !resumeFileNameRaw.toLowerCase().endsWith('.pdf')) {
-        res.status(400).json({ error: 'Please upload your Resume / CV in PDF format only.' });
+        res.status(400).json({
+          error: 'A resume (PDF) is mandatory to submit your application. Upload a resume or build one now.',
+          code: 'RESUME_REQUIRED',
+        });
+        return;
+      }
+      if (!applicantPhotoBase64) {
+        res.status(400).json({
+          error: 'Please upload a passport-size photo or capture a live selfie to complete your application.',
+          code: 'PHOTO_REQUIRED',
+        });
+        return;
+      }
+
+      const completenessPercent = calculateServerApplicationCompleteness({
+        applicantName,
+        applicantEmail,
+        mobile10,
+        city: city || location,
+        qualificationExperience,
+        jobTitle,
+        resumeSummary,
+        hasPhoto: Boolean(applicantPhotoBase64),
+        hasResume: Boolean(resumeBase64),
+        termsAccepted,
+      });
+
+      if (completenessPercent < 85) {
+        res.status(400).json({
+          error: `Please complete at least 85% of the application form before submitting (currently ${completenessPercent}%).`,
+          code: 'INCOMPLETE_APPLICATION',
+        });
+        return;
+      }
+
+      const db = readDb();
+      const crossRoleConflict = findCrossRoleConflict(db.candidates, applicantEmail, mobile10, 'candidate');
+      if (crossRoleConflict && crossRoleConflict.existingRole === 'employer') {
+        res.status(409).json({
+          error: `This ${crossRoleConflict.field === 'email' ? 'email address' : 'mobile number'} is already registered as an Employer account. Candidate applications cannot use Employer contact credentials.`,
+          code: 'ROLE_CONFLICT',
+          field: crossRoleConflict.field,
+          existingRole: crossRoleConflict.existingRole,
+        });
         return;
       }
 
       const saved = savePdfFromBase64(resumeFileNameRaw, resumeBase64);
-      const db = readDb();
+      const savedPhoto = saveProfilePhotoFromBase64(applicantPhotoBase64);
       const requestedAppId = String(body.id ?? '').trim();
       const appId = /^[a-zA-Z0-9_-]{6,128}$/.test(requestedAppId)
         ? requestedAppId
@@ -2800,7 +3007,10 @@ async function startServer() {
         resumeSummary: resumeSummary || undefined,
         applicantName,
         applicantEmail,
-        applicantPhone,
+        applicantPhone: mobile10,
+        applicantPhotoFileName: savedPhoto.photoFileName,
+        applicantPhotoUrl: savedPhoto.photoUrl,
+        applicationCompleteness: completenessPercent,
         resumeId: saved.resumeId,
         resumeFileName: saved.resumeFileName,
         termsAccepted: true,
@@ -2824,6 +3034,8 @@ async function startServer() {
         `Job Reference ID: ${newApp.jobId}`,
         `Job Location: ${newApp.location}`,
         `Salary Package: ${newApp.salary}`,
+        `Application Form Completeness: ${completenessPercent}%`,
+        `Passport Photo / Selfie: Attached (${savedPhoto.photoFileName})`,
         `Terms & Conditions Accepted: Yes (Same-Day Interview Feedback & 24-Hour Offer Letter Sharing Accepted)`,
         '',
         '=== ATTACHED FULL RESUME / PROFILE ===',
@@ -2843,7 +3055,10 @@ async function startServer() {
         replyTo: newApp.applicantEmail,
         subject: `New Candidate Application: ${newApp.jobTitle} - ${newApp.applicantName}`,
         text: emailText,
-        attachments: resolveResumeAttachment(saved.resumeId, saved.resumeFileName),
+        attachments: [
+          ...resolveResumeAttachment(saved.resumeId, saved.resumeFileName),
+          ...resolvePhotoAttachment(savedPhoto.photoFileName),
+        ],
         relatedEntityId: newApp.id,
       });
 
@@ -2868,6 +3083,14 @@ async function startServer() {
         res.status(401).json({ error: 'Please register or log in first to apply.' });
         return;
       }
+      if ((req.candidate.role || 'candidate') === 'employer') {
+        res.status(403).json({
+          error: 'Employer accounts cannot apply for jobs. Please sign in with a separate Candidate account.',
+          code: 'ROLE_CONFLICT',
+          existingRole: 'employer',
+        });
+        return;
+      }
 
       const body = (req.body || {}) as Record<string, unknown>;
       const jobId = String(body.jobId ?? '').trim();
@@ -2881,8 +3104,11 @@ async function startServer() {
       ).trim();
       const resumeSummary = String(body.resumeSummary ?? '').trim();
       const applicantName = String(body.applicantName ?? '').trim();
-      const applicantEmail = String(body.applicantEmail ?? '').trim();
+      const applicantEmail = normalizeEmail(body.applicantEmail);
       const applicantPhone = String(body.applicantPhone ?? '').trim();
+      const mobile10 = normalizeMobileNumber(applicantPhone);
+      const applicantPhotoBase64 = String(body.applicantPhotoBase64 ?? '').trim();
+      const isAutoApplied = Boolean(body.autoApplied);
       const useProfileResume = Boolean(body.useProfileResume);
       const resumeFileNameRaw = String(body.resumeFileName ?? '').trim();
       const resumeBase64 = String(body.resumeBase64 ?? '').trim();
@@ -2900,13 +3126,31 @@ async function startServer() {
         res.status(400).json({ error: 'Please enter a valid email address.' });
         return;
       }
-      if (applicantPhone.replace(/\D/g, '').length < 10) {
-        res.status(400).json({ error: 'Please enter a valid phone number (at least 10 digits).' });
+      if (mobile10.length !== 10) {
+        res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
         return;
       }
       if (!termsAccepted) {
         res.status(400).json({
           error: 'Please accept Candidate Terms & Conditions to submit.',
+        });
+        return;
+      }
+
+      const db = readDb();
+      const crossRoleConflict = findCrossRoleConflict(
+        db.candidates,
+        applicantEmail,
+        mobile10,
+        'candidate',
+        req.candidate.id
+      );
+      if (crossRoleConflict && crossRoleConflict.existingRole === 'employer') {
+        res.status(409).json({
+          error: `This ${crossRoleConflict.field === 'email' ? 'email address' : 'mobile number'} belongs to an Employer account. Candidate applications cannot use Employer contact credentials.`,
+          code: 'ROLE_CONFLICT',
+          field: crossRoleConflict.field,
+          existingRole: crossRoleConflict.existingRole,
         });
         return;
       }
@@ -2922,11 +3166,50 @@ async function startServer() {
         finalResumeId = req.candidate.resumeId;
         finalResumeFileName = req.candidate.resumeFileName;
       } else {
-        res.status(400).json({ error: 'Please upload your Resume PDF to submit this application.' });
+        res.status(400).json({
+          error: 'A resume (PDF) is mandatory to submit your application. Upload a resume or build one now.',
+          code: 'RESUME_REQUIRED',
+        });
         return;
       }
 
-      const db = readDb();
+      let finalPhotoFileName: string | null = req.candidate.photoFileName || null;
+      let finalPhotoUrl: string | null = req.candidate.photoUrl || null;
+      if (applicantPhotoBase64) {
+        const savedPhoto = saveProfilePhotoFromBase64(applicantPhotoBase64);
+        finalPhotoFileName = savedPhoto.photoFileName;
+        finalPhotoUrl = savedPhoto.photoUrl;
+      }
+
+      if (!isAutoApplied && !finalPhotoUrl) {
+        res.status(400).json({
+          error: 'Please upload a passport-size photo or capture a live selfie to submit your application.',
+          code: 'PHOTO_REQUIRED',
+        });
+        return;
+      }
+
+      const completenessPercent = calculateServerApplicationCompleteness({
+        applicantName,
+        applicantEmail,
+        mobile10,
+        city: city || location,
+        qualificationExperience,
+        jobTitle,
+        resumeSummary: resumeSummary || req.candidate.resumeSummary || '',
+        hasPhoto: Boolean(finalPhotoUrl),
+        hasResume: Boolean(finalResumeFileName),
+        termsAccepted,
+      });
+
+      if (!isAutoApplied && completenessPercent < 85) {
+        res.status(400).json({
+          error: `Please complete at least 85% of the application form before submitting (currently ${completenessPercent}%).`,
+          code: 'INCOMPLETE_APPLICATION',
+        });
+        return;
+      }
+
       const requestedAppId = String(body.id ?? '').trim();
       const appId = /^[a-zA-Z0-9_-]{6,128}$/.test(requestedAppId)
         ? requestedAppId
@@ -2946,12 +3229,16 @@ async function startServer() {
         resumeSummary: resumeSummary || undefined,
         applicantName,
         applicantEmail,
-        applicantPhone,
+        applicantPhone: mobile10,
+        applicantPhotoFileName: finalPhotoFileName,
+        applicantPhotoUrl: finalPhotoUrl,
+        applicationCompleteness: completenessPercent,
         resumeId: finalResumeId,
         resumeFileName: finalResumeFileName,
         termsAccepted: true,
         appliedAt: new Date().toISOString(),
         status: 'Submitted',
+        ...(isAutoApplied ? { autoApplied: true } : {}),
       };
 
       db.applications.push(newApp);
@@ -2976,6 +3263,8 @@ async function startServer() {
         req.candidate.currentCtc ? `Current CTC: ${req.candidate.currentCtc}` : '',
         req.candidate.expectedSalary ? `Expected Salary: ${req.candidate.expectedSalary}` : '',
         req.candidate.noticePeriod ? `Notice Period: ${req.candidate.noticePeriod}` : '',
+        `Application Form Completeness: ${completenessPercent}%`,
+        finalPhotoFileName ? `Passport Photo / Selfie: Attached (${finalPhotoFileName})` : '',
         'Terms & Conditions Accepted: Yes',
         '',
         '=== COMPLETE APPLICATION FORM ===',
@@ -3006,7 +3295,10 @@ async function startServer() {
         replyTo: newApp.applicantEmail,
         subject: `New Candidate Application: ${newApp.jobTitle} - ${newApp.applicantName}`,
         text: emailText,
-        attachments: resolveResumeAttachment(finalResumeId, finalResumeFileName),
+        attachments: [
+          ...resolveResumeAttachment(finalResumeId, finalResumeFileName),
+          ...resolvePhotoAttachment(finalPhotoFileName),
+        ],
         relatedEntityId: newApp.id,
       });
 
@@ -3050,7 +3342,8 @@ async function startServer() {
     const company = String(body.company ?? req.candidate.companyName ?? '').trim();
     const recruiterName = String(body.recruiterName ?? req.candidate.name ?? '').trim();
     const recruiterEmail = normalizeEmail(body.recruiterEmail ?? req.candidate.email);
-    const recruiterPhone = String(body.recruiterPhone ?? req.candidate.phone ?? '').trim();
+    const recruiterPhoneRaw = String(body.recruiterPhone ?? req.candidate.phone ?? '').trim();
+    const recruiterPhone = normalizeMobileNumber(recruiterPhoneRaw);
     const title = String(body.title ?? '').trim();
     const designation = String(body.designation ?? '').trim();
     const location = String(body.location ?? '').trim();
@@ -3081,6 +3374,10 @@ async function startServer() {
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recruiterEmail)) {
       res.status(400).json({ error: 'Please enter a valid Official Email ID.' });
+      return;
+    }
+    if (recruiterPhone.length !== 10) {
+      res.status(400).json({ error: 'Please enter a valid 10-digit Corporate / HR Mobile Number.' });
       return;
     }
     if (!title) {
@@ -3117,6 +3414,24 @@ async function startServer() {
     }
     if (!lastDateToApply) {
       res.status(400).json({ error: 'Last Date To Apply is required.' });
+      return;
+    }
+
+    const db = readDb();
+    const employerConflict = findCrossRoleConflict(
+      db.candidates,
+      recruiterEmail,
+      recruiterPhone,
+      'employer',
+      req.candidate.id
+    );
+    if (employerConflict && employerConflict.existingRole === 'candidate') {
+      res.status(409).json({
+        error: `This ${employerConflict.field === 'email' ? 'email address' : 'mobile number'} is already registered as a Candidate account. Employer requirements cannot use Candidate credentials.`,
+        code: 'ROLE_CONFLICT',
+        field: employerConflict.field,
+        existingRole: employerConflict.existingRole,
+      });
       return;
     }
 
@@ -3158,7 +3473,6 @@ async function startServer() {
       status: initialStatus,
     };
 
-    const db = readDb();
     db.jobs.push(newJob);
 
     const officialEmployerEmail = (recruiterEmail || req.candidate.email).trim().toLowerCase();
@@ -3267,6 +3581,7 @@ async function startServer() {
       const companyName = String(body.companyName ?? body.company ?? '').trim();
       const contactPerson = String(body.contactPerson ?? body.recruiterName ?? '').trim();
       const phone = String(body.phone ?? body.recruiterPhone ?? '').trim();
+      const mobile10 = normalizeMobileNumber(phone);
       const recruiterEmail = normalizeEmail(body.email ?? body.recruiterEmail);
       const city = String(body.city ?? body.location ?? 'Pan India').trim() || 'Pan India';
       const postRequired = String(body.postRequired ?? body.title ?? '').trim();
@@ -3284,8 +3599,19 @@ async function startServer() {
         res.status(400).json({ error: 'Contact Person Name is required.' });
         return;
       }
-      if (phone.replace(/\D/g, '').length < 10) {
-        res.status(400).json({ error: 'Please enter a valid 10-digit Mobile Number.' });
+      if (mobile10.length !== 10) {
+        res.status(400).json({ error: 'Please enter a valid 10-digit Corporate / HR Mobile Number.' });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recruiterEmail)) {
+        res.status(400).json({ error: 'Please enter a valid Official Email Address.' });
+        return;
+      }
+      if (body.employerAttested === false) {
+        res.status(400).json({
+          error:
+            'Please confirm that you represent a genuine corporate organization or authorized HR team.',
+        });
         return;
       }
       if (!postRequired) {
@@ -3294,6 +3620,23 @@ async function startServer() {
       }
       if (!jobDescription) {
         res.status(400).json({ error: 'Complete Job Description / Requirement is required.' });
+        return;
+      }
+
+      const db = readDb();
+      const crossRoleConflict = findCrossRoleConflict(
+        db.candidates,
+        recruiterEmail,
+        mobile10,
+        'employer'
+      );
+      if (crossRoleConflict && crossRoleConflict.existingRole === 'candidate') {
+        res.status(409).json({
+          error: `This ${crossRoleConflict.field === 'email' ? 'email address' : 'mobile number'} is already registered as a Candidate account. Employer requirements cannot use Candidate contact details.`,
+          code: 'ROLE_CONFLICT',
+          field: crossRoleConflict.field,
+          existingRole: crossRoleConflict.existingRole,
+        });
         return;
       }
 
@@ -3314,8 +3657,8 @@ async function startServer() {
         company: companyName,
         companyMasked: CONFIDENTIAL_COMPANY_LABEL,
         recruiterName: contactPerson,
-        recruiterEmail: recruiterEmail || VCS_OFFICIAL_EMAIL,
-        recruiterPhone: phone,
+        recruiterEmail,
+        recruiterPhone: mobile10,
         title: postRequired,
         designation: postRequired,
         location: city,
@@ -3332,7 +3675,6 @@ async function startServer() {
         status: 'Pending',
       };
 
-      const db = readDb();
       db.jobs.push(newJob);
 
       const companyEmailBody = [
@@ -3342,8 +3684,8 @@ async function startServer() {
         `Requirement ID: ${newJob.id}`,
         `Company Name: ${companyName}`,
         `Contact Person Name: ${contactPerson}`,
-        `Mobile Number: ${phone}`,
-        `Official Email: ${recruiterEmail || 'Not provided'}`,
+        `Mobile Number: ${mobile10}`,
+        `Official Email: ${recruiterEmail}`,
         `City / Location: ${city}`,
         '',
         '=== COMPLETE REQUIREMENT / FORM DETAILS ===',
@@ -3362,9 +3704,7 @@ async function startServer() {
         fromDisplayName: `${contactPerson} - ${companyName}`,
         to: DESIGNATED_ADMIN_EMAIL,
         cc: ADMIN_NOTIFICATION_CC,
-        replyTo: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recruiterEmail)
-          ? recruiterEmail
-          : VCS_OFFICIAL_EMAIL,
+        replyTo: recruiterEmail,
         subject: `New Company Requirement: ${postRequired} - ${companyName}`,
         text: companyEmailBody,
         relatedEntityId: newJob.id,
@@ -5400,10 +5740,25 @@ async function startServer() {
           return;
         }
         const candidate = req.candidate;
+        if ((candidate.role || 'candidate') === 'employer') {
+          res.status(403).json({
+            error: 'Employer accounts cannot use Candidate Auto-Apply.',
+            code: 'ROLE_CONFLICT',
+            existingRole: 'employer',
+          });
+          return;
+        }
+        if (normalizeMobileNumber(candidate.phone).length !== 10 || !candidate.email) {
+          res.status(400).json({
+            error:
+              'Please complete both your 10-digit mobile number and email address in your profile before running Auto-Apply.',
+          });
+          return;
+        }
         if (!candidate.resumeId || !candidate.resumeFileName) {
           res.status(400).json({
             error:
-              'Please upload your Resume (PDF/DOC/DOCX) on your Dashboard before running Auto-Apply Mode.',
+              'Please upload or build your Resume PDF before running Auto-Apply Mode.',
           });
           return;
         }

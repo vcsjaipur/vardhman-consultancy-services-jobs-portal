@@ -837,6 +837,17 @@ export async function resolveGoogleUserProfileFromFirestore(
   }
 
   const existingRoleRaw = String(existingData?.role || '').toLowerCase();
+  if (
+    email !== 'cvforvcs@gmail.com' &&
+    (existingRoleRaw === 'employer' || existingRoleRaw === 'candidate') &&
+    existingRoleRaw !== preferredRole
+  ) {
+    const existingLabel = existingRoleRaw === 'employer' ? 'Employer' : 'Candidate';
+    throw new Error(
+      `This Google account is already registered under a ${existingLabel} account. Candidate and Employer dashboards cannot share the same email address.`
+    );
+  }
+
   const resolvedRole: UserRole =
     email === 'cvforvcs@gmail.com'
       ? 'admin'
