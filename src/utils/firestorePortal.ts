@@ -22,6 +22,9 @@ import type { User } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CandidateProfile,
+  CandidateReferral,
+  CandidateReferralDomain,
+  CandidateReferralStatus,
   FirestoreSubscriptionError,
   JobApplication,
   JobApprovalStatus,
@@ -1504,4 +1507,215 @@ export function subscribeAdminUsersFromFirestore(
     }
   );
 }
+
+const VALID_REFERRAL_DOMAINS: CandidateReferralDomain[] = [
+  'Healthcare Pharma',
+  'Hospitals',
+  'Doctor',
+  'Nursing',
+  'Corporate',
+];
+
+const VALID_REFERRAL_STATUSES: CandidateReferralStatus[] = [
+  'Submitted',
+  'Contacted',
+  'Interviewing',
+  'Joined',
+  'Reward Paid',
+  'Not Eligible',
+];
+
+function mapCandidateReferralDoc(
+  snap: QueryDocumentSnapshot<DocumentData>
+): CandidateReferral {
+  const d = snap.data();
+  const domainRaw = String(d.domain || 'Healthcare Pharma');
+  const domain: CandidateReferralDomain = VALID_REFERRAL_DOMAINS.includes(
+    domainRaw as CandidateReferralDomain
+  )
+    ? (domainRaw as CandidateReferralDomain)
+    : 'Healthcare Pharma';
+  const statusRaw = String(d.status || 'Submitted');
+  const status: CandidateReferralStatus = VALID_REFERRAL_STATUSES.includes(
+    statusRaw as CandidateReferralStatus
+  )
+    ? (statusRaw as CandidateReferralStatus)
+    : 'Submitted';
+
+  return {
+    id: String(d.id || snap.id),
+    referralCode: String(d.referralCode || 'USER123'),
+    referrerUid: typeof d.referrerUid === 'string' ? d.referrerUid : undefined,
+    referrerName: String(d.referrerName || ''),
+    referrerPhone: String(d.referrerPhone || ''),
+    referrerEmail: typeof d.referrerEmail === 'string' ? d.referrerEmail : undefined,
+    referrerUpiOrPayout:
+      typeof d.referrerUpiOrPayout === 'string' ? d.referrerUpiOrPayout : undefined,
+    candidateName: String(d.candidateName || ''),
+    candidatePhone: String(d.candidatePhone || ''),
+    candidateEmail: typeof d.candidateEmail === 'string' ? d.candidateEmail : undefined,
+    candidateCity: String(d.candidateCity || ''),
+    domain,
+    roleOrQualification: String(d.roleOrQualification || ''),
+    experience: String(d.experience || ''),
+    targetJobId: typeof d.targetJobId === 'string' ? d.targetJobId : undefined,
+    targetJobTitle: typeof d.targetJobTitle === 'string' ? d.targetJobTitle : undefined,
+    notes: typeof d.notes === 'string' ? d.notes : undefined,
+    resumeFileName: typeof d.resumeFileName === 'string' ? d.resumeFileName : undefined,
+    rewardAmount: typeof d.rewardAmount === 'number' ? d.rewardAmount : 500,
+    termsAccepted: Boolean(d.termsAccepted),
+    status,
+    adminNotes: typeof d.adminNotes === 'string' ? d.adminNotes : undefined,
+    createdAt: formatFirestoreDate(d.createdAt),
+    updatedAt: formatFirestoreDate(d.updatedAt),
+  };
+}
+
+export interface SubmitCandidateReferralInput {
+  referralCode: string;
+  referrerName: string;
+  referrerPhone: string;
+  referrerEmail?: string;
+  referrerUpiOrPayout?: string;
+  candidateName: string;
+  candidatePhone: string;
+  candidateEmail?: string;
+  candidateCity: string;
+  domain: CandidateReferralDomain;
+  roleOrQualification: string;
+  experience: string;
+  targetJobId?: string;
+  targetJobTitle?: string;
+  notes?: string;
+}
+
+export async function submitCandidateReferralToFirestore(
+  input: SubmitCandidateReferralInput
+): Promise<CandidateReferral> {
+  const referralId = sanitizeId(`ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`);
+  const cleanCode = trimToMax(
+    String(input.referralCode || 'USER123').replace(/[^a-zA-Z0-9_-]/g, ''),
+    32,
+    'USER123'
+  );
+  const referralCode = cleanCode.length >= 4 ? cleanCode : `${cleanCode}1234`.slice(0, 32);
+
+  const normalizePhone = (raw: string) => {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (digits.length >= 10) return digits.slice(-10);
+    return trimToMax(raw, 20, '0000000000').padEnd(10, '0');
+  };
+
+  const referrerPhone = normalizePhone(input.referrerPhone);
+  const candidatePhone = normalizePhone(input.candidatePhone);
+  const currentUser = auth.currentUser;
+  const verifiedUid =
+    currentUser && currentUser.emailVerified ? sanitizeId(currentUser.uid) : '';
+
+  const payload: Record<string, unknown> = {
+    id: referralId,
+    referralCode,
+    referrerName: trimToMax(input.referrerName, 120, 'Referrer'),
+    referrerPhone,
+    candidateName: trimToMax(input.candidateName, 120, 'Candidate'),
+    candidatePhone,
+    candidateCity: trimToMax(input.candidateCity, 140, 'India'),
+    domain: VALID_REFERRAL_DOMAINS.includes(input.domain)
+      ? input.domain
+      : 'Healthcare Pharma',
+    roleOrQualification: trimToMax(input.roleOrQualification, 180, 'Healthcare Professional'),
+    experience: trimToMax(input.experience, 80, '1-3 Years'),
+    rewardAmount: 500,
+    termsAccepted: true,
+    status: 'Submitted',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (verifiedUid) {
+    payload.referrerUid = verifiedUid;
+  }
+  if (input.referrerEmail?.trim()) {
+    payload.referrerEmail = trimToMax(input.referrerEmail.toLowerCase(), 160);
+  }
+  if (input.referrerUpiOrPayout?.trim()) {
+    payload.referrerUpiOrPayout = trimToMax(input.referrerUpiOrPayout, 120);
+  }
+  if (input.candidateEmail?.trim()) {
+    payload.candidateEmail = trimToMax(input.candidateEmail.toLowerCase(), 160);
+  }
+  if (input.targetJobId?.trim()) {
+    payload.targetJobId = trimToMax(input.targetJobId, 128);
+  }
+  if (input.targetJobTitle?.trim()) {
+    payload.targetJobTitle = trimToMax(input.targetJobTitle, 180);
+  }
+  if (input.notes?.trim()) {
+    payload.notes = trimToMax(input.notes, 1000);
+  }
+
+  try {
+    await setDoc(doc(db, 'candidate_referrals', referralId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `candidate_referrals/${referralId}`);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id: referralId,
+    referralCode,
+    referrerUid: verifiedUid || undefined,
+    referrerName: String(payload.referrerName),
+    referrerPhone,
+    referrerEmail: input.referrerEmail?.trim() || undefined,
+    referrerUpiOrPayout: input.referrerUpiOrPayout?.trim() || undefined,
+    candidateName: String(payload.candidateName),
+    candidatePhone,
+    candidateEmail: input.candidateEmail?.trim() || undefined,
+    candidateCity: String(payload.candidateCity),
+    domain: payload.domain as CandidateReferralDomain,
+    roleOrQualification: String(payload.roleOrQualification),
+    experience: String(payload.experience),
+    targetJobId: input.targetJobId?.trim() || undefined,
+    targetJobTitle: input.targetJobTitle?.trim() || undefined,
+    notes: input.notes?.trim() || undefined,
+    rewardAmount: 500,
+    termsAccepted: true,
+    status: 'Submitted',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export function subscribeMyCandidateReferralsFromFirestore(
+  referrerUid: string,
+  onUpdate: (referrals: CandidateReferral[]) => void,
+  onError?: (error: FirestoreSubscriptionError) => void
+): Unsubscribe {
+  const path = 'candidate_referrals';
+  const q = query(collection(db, path), where('referrerUid', '==', referrerUid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const sorted = [...snapshot.docs]
+        .sort(
+          (a, b) =>
+            parseTimestampMs(b.data().createdAt) - parseTimestampMs(a.data().createdAt)
+        )
+        .map(mapCandidateReferralDoc);
+      onUpdate(sorted);
+    },
+    (error) => {
+      reportPrimarySubscriptionError(
+        error,
+        'my-referrals',
+        'My Referral History',
+        OperationType.LIST,
+        path,
+        onError
+      );
+    }
+  );
+}
+
 

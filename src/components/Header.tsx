@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Briefcase,
+  Gift,
   LayoutDashboard,
   Layers,
   LogIn,
@@ -37,6 +38,7 @@ interface HeaderProps {
   onApplyNowNavAction: () => void;
   onPostJobAction: () => void;
   onNavigateContactUs: () => void;
+  onNavigateReferAndEarn?: () => void;
   onLogout: () => void;
   onOpenModal: (modal: PortalModalType) => void;
 }
@@ -56,6 +58,7 @@ export function Header({
   onNavigateDashboard,
   onPostJobAction,
   onNavigateContactUs,
+  onNavigateReferAndEarn,
   onLogout,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -153,6 +156,20 @@ export function Header({
               >
                 Contact
               </button>
+
+              {onNavigateReferAndEarn && (
+                <button
+                  type="button"
+                  onClick={onNavigateReferAndEarn}
+                  className={`px-3 py-2 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B3D91] rounded-t-sm ${
+                    currentPage === 'refer-and-earn'
+                      ? 'text-[#0B3D91] border-[#00BFA6]'
+                      : 'text-[#00796B] hover:text-[#0B3D91] border-transparent hover:border-[#00BFA6]'
+                  }`}
+                >
+                  Refer &amp; Earn
+                </button>
+              )}
 
               {isJobSeekerLoggedIn && (
                 <button
@@ -304,6 +321,17 @@ export function Header({
                 <MessageSquare className="w-4 h-4 text-[#9A6F04]" aria-hidden="true" />
                 <span>Contact</span>
               </button>
+
+              {onNavigateReferAndEarn && (
+                <button
+                  type="button"
+                  onClick={() => handleMobileItemClick(onNavigateReferAndEarn)}
+                  className="col-span-2 min-h-[44px] px-3.5 py-2.5 rounded-lg bg-[#EBF9F6] hover:bg-[#D9F4EE] text-[#0B3D91] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Gift className="w-4 h-4 text-[#00897B]" aria-hidden="true" />
+                  <span>Refer &amp; Earn Rs. 500</span>
+                </button>
+              )}
             </div>
 
             {candidate && (

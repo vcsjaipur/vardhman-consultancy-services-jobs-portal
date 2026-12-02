@@ -20,6 +20,7 @@ import { LiveJobsSection } from './components/LiveJobsSection';
 import { LoginPage } from './components/LoginPage';
 import { PortalActionModal } from './components/PortalActionModal';
 import { PostJobPage } from './components/PostJobPage';
+import { ReferAndEarnPage } from './components/ReferAndEarnPage';
 import { RegisterPage } from './components/RegisterPage';
 import { SearchJobsPage } from './components/SearchJobsPage';
 import { SkillTestModal } from './components/SkillTestModal';
@@ -148,12 +149,34 @@ function parseRouteFromHash(): {
   jobId: string | null;
   portalRole?: UserRole;
   searchQuery?: string;
+  incomingRefCode?: string;
 } {
   const rawHash = window.location.hash;
   const clean = rawHash.replace(/^#\/?/, '').toLowerCase();
   const searchParams = new URLSearchParams(window.location.search);
   const queryParam = (searchParams.get('q') || '').trim();
+  const refParam = (searchParams.get('ref') || '').trim();
 
+  if (
+    clean === 'refer-and-earn' ||
+    clean === 'refer' ||
+    clean === 'referral' ||
+    clean.startsWith('refer-and-earn?')
+  ) {
+    return {
+      page: 'refer-and-earn',
+      jobId: null,
+      incomingRefCode: refParam || undefined,
+    };
+  }
+  if (clean.startsWith('ref/')) {
+    const code = decodeURIComponent(clean.slice('ref/'.length)).split(/[/?#]/)[0];
+    return {
+      page: 'refer-and-earn',
+      jobId: null,
+      incomingRefCode: code || refParam || undefined,
+    };
+  }
   if (clean === 'vcs-admin-only-2026') {
     return { page: 'login', jobId: null, portalRole: 'admin' };
   }
@@ -215,6 +238,26 @@ function parseRouteFromHash(): {
 
   // Also support clean SEO URLs (e.g. https://www.jobsnia.com/search-jobs or /job/123)
   const cleanPath = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (
+    cleanPath === 'refer-and-earn' ||
+    cleanPath === 'refer' ||
+    cleanPath === 'referral' ||
+    cleanPath === 'referrals'
+  ) {
+    return {
+      page: 'refer-and-earn',
+      jobId: null,
+      incomingRefCode: refParam || undefined,
+    };
+  }
+  if (cleanPath.startsWith('ref/')) {
+    const code = decodeURIComponent(cleanPath.slice('ref/'.length)).split('/')[0];
+    return {
+      page: 'refer-and-earn',
+      jobId: null,
+      incomingRefCode: code || refParam || undefined,
+    };
+  }
   if (cleanPath === 'search-jobs' || cleanPath === 'jobs') {
     return { page: 'search-jobs', jobId: null, searchQuery: queryParam || undefined };
   }
@@ -275,7 +318,11 @@ function parseRouteFromHash(): {
     return { page: 'search-jobs', jobId: null, searchQuery: queryParam };
   }
 
-  return { page: 'home', jobId: null };
+  return {
+    page: 'home',
+    jobId: null,
+    incomingRefCode: refParam || undefined,
+  };
 }
 
 function mergeApplicationsLists(...lists: JobApplication[][]): JobApplication[] {
@@ -1175,7 +1222,8 @@ export default function App() {
       | 'interview-tips'
       | 'job-seeker-terms'
       | 'congratulations'
-      | 'vcs-insights',
+      | 'vcs-insights'
+      | 'refer-and-earn',
     hash: string
   ) => {
     setCurrentPage(page);
@@ -1275,6 +1323,10 @@ export default function App() {
 
   const handleNavigateContactUs = () => {
     navigateToHashPage('contact-us', '#contact-us');
+  };
+
+  const handleNavigateReferAndEarn = () => {
+    navigateToHashPage('refer-and-earn', '#refer-and-earn');
   };
 
   const handleNavigateBuildResume = () => {
@@ -1764,6 +1816,7 @@ export default function App() {
         onApplyNowNavAction={handleApplyNowNavAction}
         onPostJobAction={handlePostJobAction}
         onNavigateContactUs={handleNavigateContactUs}
+        onNavigateReferAndEarn={handleNavigateReferAndEarn}
         onLogout={handleLogout}
         onOpenModal={handleOpenPortalActionModal}
       />
@@ -2074,6 +2127,16 @@ export default function App() {
             onGoToRegister={() => handleNavigateRegister('candidate')}
           />
         )}
+
+        {currentPage === 'refer-and-earn' && (
+          <ReferAndEarnPage
+            candidate={candidate}
+            approvedJobs={approvedJobs}
+            incomingReferralCode={initialRoute.incomingRefCode || null}
+            onNavigateSearchJobs={handleNavigateSearchJobs}
+            onNavigateLogin={() => handleNavigateLogin('candidate')}
+          />
+        )}
       </main>
 
       <Footer
@@ -2085,6 +2148,7 @@ export default function App() {
         onNavigateInterviewTips={handleNavigateInterviewTips}
         onNavigateJobSeekerTerms={handleNavigateJobSeekerTerms}
         onNavigateContactUs={handleNavigateContactUs}
+        onNavigateReferAndEarn={handleNavigateReferAndEarn}
         onSubmitResume={handleUploadResumeAction}
       />
 

@@ -4,6 +4,7 @@
 @theme {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-poppins: "Poppins", ui-sans-serif, system-ui, sans-serif;
   --color-vcs-navy: #062856;
   --color-vcs-navy-dark: #041C3F;
   --color-vcs-blue: #063B7A;
@@ -27,6 +28,14 @@
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
+}
+
+.font-poppins,
+.font-poppins h1,
+.font-poppins h2,
+.font-poppins h3,
+.font-poppins h4 {
+  font-family: var(--font-poppins);
 }
 
 @media (prefers-reduced-motion: reduce) {

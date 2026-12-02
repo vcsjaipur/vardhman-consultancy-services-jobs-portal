@@ -30,6 +30,7 @@ interface FooterProps {
   onNavigateInterviewTips: () => void;
   onNavigateJobSeekerTerms: () => void;
   onNavigateContactUs: () => void;
+  onNavigateReferAndEarn?: () => void;
   onSubmitResume?: () => void;
 }
 
@@ -42,6 +43,7 @@ export function Footer({
   onNavigateInterviewTips,
   onNavigateJobSeekerTerms,
   onNavigateContactUs,
+  onNavigateReferAndEarn,
   onSubmitResume,
 }: FooterProps) {
   const [logoError, setLogoError] = useState(false);
@@ -195,6 +197,7 @@ export function Footer({
   const quickLinks = [
     { label: 'Home', action: onNavigateHome },
     { label: 'Jobs', action: onNavigateSearchJobs },
+    { label: 'Refer & Earn ₹500', action: onNavigateReferAndEarn || onNavigateSearchJobs },
     { label: 'About Us', action: onNavigateAbout || onNavigateHome },
     { label: 'Build Resume', action: onNavigateBuildResume },
     { label: 'Interview Tips', action: onNavigateInterviewTips },
