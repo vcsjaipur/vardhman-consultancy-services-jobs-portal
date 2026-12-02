@@ -51,15 +51,103 @@ import {
   MAX_SHARED_RESUME_BASE64_CHARS,
   submitCandidateApplicationToSharedPortal,
 } from '../utils/sharedPortalFirestore';
-import { submitOpsPortalCandidateApplication } from '../lib/opsPortalBridge';
+import {
+  submitApplicationToOpsPortal,
+} from '../lib/opsPortalBridge';
 
-const APPLY_MODAL_DRAFT_KEY = 'vcs_draft_apply_modal_v2';
+const APPLY_MODAL_DRAFT_KEY = 'vcs_draft_apply_modal_v3';
 const MIN_COMPLETION_PERCENT = 85;
 
 export interface PreAttachedResumeFile {
   fileName: string;
   base64: string;
   sizeBytes: number;
+  resumeText?: string;
+}
+
+function calculateAgeFromDob(dobStr: string): string {
+  const trimmed = (dobStr || '').trim();
+  if (!trimmed) return '';
+  const dobDate = new Date(trimmed);
+  if (Number.isNaN(dobDate.getTime())) return '';
+  const today = new Date();
+  let ageYears = today.getFullYear() - dobDate.getFullYear();
+  const monthDiff = today.getMonth() - dobDate.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dobDate.getDate())) {
+    ageYears -= 1;
+  }
+  if (ageYears < 14 || ageYears > 99) return '';
+  return String(ageYears);
+}
+
+function dataUrlToFile(
+  dataUrl: string,
+  fileName: string,
+  fallbackMime = 'application/octet-stream'
+): File | null {
+  try {
+    if (!dataUrl.startsWith('data:')) return null;
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return null;
+    const header = dataUrl.slice(5, commaIdx);
+    const mime = header.split(';')[0] || fallbackMime;
+    const base64Part = dataUrl.slice(commaIdx + 1);
+    const binary = atob(base64Part);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new File([bytes], fileName, { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+async function shrinkPhotoDataUrlForOps(
+  dataUrl: string,
+  maxChars = 145000
+): Promise<string> {
+  if (!dataUrl || !dataUrl.startsWith('data:')) return '';
+  if (dataUrl.length <= maxChars) return dataUrl;
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const attempts: Array<{ maxDim: number; quality: number }> = [
+          { maxDim: 380, quality: 0.78 },
+          { maxDim: 300, quality: 0.7 },
+          { maxDim: 240, quality: 0.6 },
+        ];
+        let best = dataUrl;
+        for (const attempt of attempts) {
+          const scale = Math.min(1, attempt.maxDim / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round((img.width || attempt.maxDim) * scale));
+          const h = Math.max(1, Math.round((img.height || attempt.maxDim) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) break;
+          ctx.drawImage(img, 0, 0, w, h);
+          const candidateUrl = canvas.toDataURL('image/jpeg', attempt.quality);
+          if (candidateUrl.length < best.length) {
+            best = candidateUrl;
+          }
+          if (candidateUrl.length <= maxChars) {
+            resolve(candidateUrl);
+            return;
+          }
+        }
+        resolve(best.length <= maxChars ? best : '');
+      } catch {
+        resolve('');
+      }
+    };
+    img.onerror = () => resolve('');
+    img.src = dataUrl;
+  });
 }
 
 interface ApplyJobModalProps {
@@ -122,19 +210,33 @@ export function ApplyJobModal({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
+  const [dob, setDob] = useState('');
+  const [age, setAge] = useState('');
   const [city, setCity] = useState('');
-  const [qualificationExperience, setQualificationExperience] = useState('');
+  const [address, setAddress] = useState('');
+  const [qualification, setQualification] = useState('');
+  const [experienceYears, setExperienceYears] = useState('');
+  const [currentCompany, setCurrentCompany] = useState('');
+  const [currentDesignation, setCurrentDesignation] = useState('');
+  const [currentCtc, setCurrentCtc] = useState('');
+  const [expectedCtc, setExpectedCtc] = useState('');
+  const [noticePeriod, setNoticePeriod] = useState('');
   const [postApplied, setPostApplied] = useState('');
-  const [resumeSummary, setResumeSummary] = useState('');
+  const [skills, setSkills] = useState('');
+  const [careerSummary, setCareerSummary] = useState('');
+  const [message, setMessage] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [showTermsDetails, setShowTermsDetails] = useState(true);
   const [useProfileResume, setUseProfileResume] = useState(false);
   const [customResume, setCustomResume] = useState<PreAttachedResumeFile | null>(null);
+  const [customResumeFile, setCustomResumeFile] = useState<File | null>(null);
 
   // Passport Photo / Live Selfie State
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string>('');
   const [photoBase64, setPhotoBase64] = useState<string>('');
   const [photoLabel, setPhotoLabel] = useState<string>('');
+  const [photoFileObj, setPhotoFileObj] = useState<File | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
 
@@ -171,34 +273,94 @@ export function ApplyJobModal({
       name: string;
       email: string;
       phone: string;
+      whatsapp?: string;
+      dob?: string;
+      age?: string;
       city: string;
-      qualificationExperience: string;
+      address?: string;
+      qualification?: string;
+      experienceYears?: string;
+      qualificationExperience?: string;
+      currentCompany?: string;
+      currentDesignation?: string;
+      currentCtc?: string;
+      expectedCtc?: string;
+      noticePeriod?: string;
       postApplied: string;
-      resumeSummary: string;
+      skills?: string;
+      careerSummary?: string;
+      resumeSummary?: string;
+      message?: string;
       photoBase64?: string;
       photoLabel?: string;
     }>(APPLY_MODAL_DRAFT_KEY);
 
+    const resolvedPhone = normalizeMobileInput(candidate?.phone || draft?.phone || '');
+    const resolvedDob = candidate?.dob || draft?.dob || '';
+    const resolvedAddress =
+      candidate?.fullAddress ||
+      [candidate?.districtCity, candidate?.city, candidate?.state, candidate?.pinCode]
+        .filter((v): v is string => Boolean(v && v.trim()))
+        .join(', ') ||
+      draft?.address ||
+      '';
+    const legacyDraftParts = (draft?.qualificationExperience || '')
+      .split('·')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
     setName(candidate?.name || draft?.name || '');
     setEmail(candidate?.email || draft?.email || '');
-    setPhone(normalizeMobileInput(candidate?.phone || draft?.phone || ''));
-    setCity(candidate?.city || draft?.city || '');
-    const initialQualExp = [candidate?.qualification, candidate?.experience]
-      .filter((v): v is string => Boolean(v && v.trim()))
-      .join(' · ');
-    setQualificationExperience(initialQualExp || draft?.qualificationExperience || '');
-    setPostApplied(job ? job.jobTitle || job.title : draft?.postApplied || '');
-    setResumeSummary(
-      draft?.resumeSummary || candidate?.resumeSummary || candidate?.careerSummary || ''
+    setPhone(resolvedPhone);
+    setWhatsapp(
+      normalizeMobileInput(candidate?.whatsappNumber || draft?.whatsapp || resolvedPhone)
     );
+    setDob(resolvedDob);
+    setAge(draft?.age || calculateAgeFromDob(resolvedDob));
+    setCity(candidate?.city || draft?.city || '');
+    setAddress(resolvedAddress);
+    setQualification(
+      candidate?.qualification || draft?.qualification || legacyDraftParts[0] || ''
+    );
+    setExperienceYears(
+      candidate?.experience || draft?.experienceYears || legacyDraftParts[1] || ''
+    );
+    setCurrentCompany(candidate?.currentCompany || draft?.currentCompany || '');
+    setCurrentDesignation(
+      candidate?.designation || candidate?.preferredRole || draft?.currentDesignation || ''
+    );
+    setCurrentCtc(candidate?.currentCtc || draft?.currentCtc || '');
+    setExpectedCtc(candidate?.expectedSalary || draft?.expectedCtc || '');
+    setNoticePeriod(candidate?.noticePeriod || draft?.noticePeriod || '');
+    setPostApplied(job ? job.jobTitle || job.title : draft?.postApplied || '');
+    setSkills(
+      (candidate?.keySkills && candidate.keySkills.length > 0
+        ? candidate.keySkills.join(', ')
+        : '') ||
+        draft?.skills ||
+        ''
+    );
+    setCareerSummary(
+      draft?.careerSummary ||
+        draft?.resumeSummary ||
+        candidate?.careerSummary ||
+        candidate?.resumeSummary ||
+        candidate?.profileSummary ||
+        ''
+    );
+    setMessage(draft?.message || '');
     setTermsAccepted(false);
     setShowTermsDetails(true);
 
     if (preAttachedResume) {
       setCustomResume(preAttachedResume);
+      setCustomResumeFile(
+        dataUrlToFile(preAttachedResume.base64, preAttachedResume.fileName, 'application/pdf')
+      );
       setUseProfileResume(false);
     } else {
       setCustomResume(null);
+      setCustomResumeFile(null);
       setUseProfileResume(Boolean(candidate?.resumeId && candidate?.resumeFileName));
     }
 
@@ -206,14 +368,19 @@ export function ApplyJobModal({
       setPhotoBase64(draft.photoBase64);
       setPhotoPreviewUrl(draft.photoBase64);
       setPhotoLabel(draft.photoLabel || 'Uploaded Photo');
+      setPhotoFileObj(
+        dataUrlToFile(draft.photoBase64, draft.photoLabel || 'candidate_photo.jpg', 'image/jpeg')
+      );
     } else if (candidate?.photoUrl) {
       setPhotoBase64('');
       setPhotoPreviewUrl(candidate.photoUrl);
       setPhotoLabel('Saved Profile Photo');
+      setPhotoFileObj(null);
     } else {
       setPhotoBase64('');
       setPhotoPreviewUrl('');
       setPhotoLabel('');
+      setPhotoFileObj(null);
     }
 
     setCameraError('');
@@ -234,10 +401,22 @@ export function ApplyJobModal({
       name,
       email,
       phone,
+      whatsapp,
+      dob,
+      age,
       city,
-      qualificationExperience,
+      address,
+      qualification,
+      experienceYears,
+      currentCompany,
+      currentDesignation,
+      currentCtc,
+      expectedCtc,
+      noticePeriod,
       postApplied,
-      resumeSummary,
+      skills,
+      careerSummary,
+      message,
       photoBase64: photoBase64 && photoBase64.length <= 200000 ? photoBase64 : undefined,
       photoLabel,
     });
@@ -247,10 +426,22 @@ export function ApplyJobModal({
     name,
     email,
     phone,
+    whatsapp,
+    dob,
+    age,
     city,
-    qualificationExperience,
+    address,
+    qualification,
+    experienceYears,
+    currentCompany,
+    currentDesignation,
+    currentCtc,
+    expectedCtc,
+    noticePeriod,
     postApplied,
-    resumeSummary,
+    skills,
+    careerSummary,
+    message,
     photoBase64,
     photoLabel,
   ]);
@@ -277,11 +468,15 @@ export function ApplyJobModal({
   if (!isOpen) return null;
 
   const cleanPhone10 = normalizeMobileInput(phone);
+  const cleanWhatsapp10 = normalizeMobileInput(whatsapp);
   const cleanEmailVal = normalizeEmailInput(email);
   const hasSavedResume = Boolean(useProfileResume && candidate?.resumeId && candidate?.resumeFileName);
   const hasResume = Boolean(customResume || hasSavedResume);
   const hasPhoto = Boolean(photoBase64 || photoPreviewUrl);
   const effectivePost = (isJobApply ? job?.jobTitle || job?.title || postApplied : postApplied).trim();
+  const qualificationExperience = [qualification.trim(), experienceYears.trim()]
+    .filter(Boolean)
+    .join(' · ');
 
   const checklist = [
     { key: 'name', label: 'Full Name', done: name.trim().length >= 2 },
@@ -292,16 +487,13 @@ export function ApplyJobModal({
       done: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmailVal),
     },
     { key: 'city', label: 'City / Location', done: city.trim().length >= 2 },
-    {
-      key: 'qual',
-      label: 'Qualification & Experience',
-      done: qualificationExperience.trim().length >= 2,
-    },
+    { key: 'qual', label: 'Highest Qualification', done: qualification.trim().length >= 2 },
+    { key: 'exp', label: 'Total Experience', done: experienceYears.trim().length >= 1 },
     { key: 'post', label: 'Post Applied', done: effectivePost.length >= 2 },
     {
       key: 'summary',
       label: 'Skills & Career Summary',
-      done: resumeSummary.trim().length >= 10,
+      done: skills.trim().length >= 2 && careerSummary.trim().length >= 10,
     },
     { key: 'photo', label: 'Selfie / Passport Photo', done: hasPhoto },
     { key: 'resume', label: 'PDF Resume', done: hasResume },
@@ -344,6 +536,9 @@ export function ApplyJobModal({
       setPhotoBase64(capturedDataUrl);
       setPhotoPreviewUrl(capturedDataUrl);
       setPhotoLabel('Live Selfie Captured');
+      setPhotoFileObj(
+        dataUrlToFile(capturedDataUrl, `selfie_${Date.now()}.jpg`, 'image/jpeg')
+      );
       setCameraError('');
       stopCameraStream();
     } catch (err) {
@@ -364,6 +559,7 @@ export function ApplyJobModal({
       setPhotoBase64(compressed.base64);
       setPhotoPreviewUrl(compressed.base64);
       setPhotoLabel(compressed.fileName);
+      setPhotoFileObj(file);
     } catch (err) {
       setError(
         toFriendlyPortalError(
@@ -383,14 +579,17 @@ export function ApplyJobModal({
       const parsed = await readPdfFileAsBase64(file);
       if (parsed.base64.length > MAX_SHARED_RESUME_BASE64_CHARS) {
         setCustomResume(null);
+        setCustomResumeFile(null);
         if (fileInputRef.current) fileInputRef.current.value = '';
         setError('Please upload a PDF resume smaller than 580 KB.');
         return;
       }
       setCustomResume(parsed);
+      setCustomResumeFile(file);
       setUseProfileResume(false);
     } catch (err) {
       setCustomResume(null);
+      setCustomResumeFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
       setError(
         toFriendlyPortalError(err, 'Please select a valid PDF (.pdf) resume file.')
@@ -420,8 +619,11 @@ export function ApplyJobModal({
     const cleanName = name.trim();
     const cleanEmail = cleanEmailVal;
     const cleanPhone = cleanPhone10;
+    const cleanWhatsapp = cleanWhatsapp10 || cleanPhone;
     const cleanCity = city.trim();
-    const cleanQualExp = qualificationExperience.trim();
+    const cleanQualification = qualification.trim();
+    const cleanExperienceYears = experienceYears.trim();
+    const cleanQualExp = qualificationExperience;
     const cleanPost = effectivePost;
 
     if (cleanName.length < 2) {
@@ -440,8 +642,12 @@ export function ApplyJobModal({
       setError('Please enter your Current City / Location.');
       return;
     }
-    if (!cleanQualExp) {
-      setError('Please enter your Qualification and Years of Experience.');
+    if (cleanQualification.length < 2) {
+      setError('Please enter your Highest Qualification.');
+      return;
+    }
+    if (!cleanExperienceYears) {
+      setError('Please enter your Total Years of Experience.');
       return;
     }
     if (!cleanPost) {
@@ -567,6 +773,70 @@ export function ApplyJobModal({
         : 'Vardhman Consultancy Services';
       const entryId = generatePortalRecordId('app');
 
+      const cleanSummary = careerSummary.trim();
+      const cleanSkills = skills.trim();
+      const cleanMessage = message.trim();
+      const combinedResumeSummary = [cleanSummary, cleanSkills ? `Skills: ${cleanSkills}` : '']
+        .filter(Boolean)
+        .join(' | ');
+
+      const finalResumeFile =
+        (customResumeFile && customResumeFile.name === finalResumeFileName
+          ? customResumeFile
+          : null) ||
+        dataUrlToFile(finalResumeBase64, finalResumeFileName, 'application/pdf');
+
+      const safeOpsPhotoUrl = resolvedPhotoBase64
+        ? await shrinkPhotoDataUrlForOps(resolvedPhotoBase64, 145000)
+        : '';
+      const finalPhotoFile =
+        (photoFileObj && photoFileObj.size <= 145000 ? photoFileObj : null) ||
+        (safeOpsPhotoUrl
+          ? dataUrlToFile(
+              safeOpsPhotoUrl,
+              photoLabel && /\.[a-z0-9]+$/i.test(photoLabel)
+                ? photoLabel
+                : `candidate_photo_${entryId}.jpg`,
+              'image/jpeg'
+            )
+          : photoFileObj);
+
+      const structuredResumeText = [
+        customResume?.resumeText || '',
+        `Candidate Name: ${cleanName}`,
+        `Applied Position: ${cleanPost}${job?.mandateCode ? ` (Mandate: ${job.mandateCode})` : ''}`,
+        `Mobile: ${cleanPhone}${cleanWhatsapp ? ` | WhatsApp: ${cleanWhatsapp}` : ''}`,
+        `Email: ${cleanEmail}`,
+        dob.trim() || age.trim()
+          ? `DOB: ${dob.trim() || 'N/A'} | Age: ${age.trim() || 'N/A'}`
+          : '',
+        `Location: ${cleanCity}${address.trim() ? ` | Address: ${address.trim()}` : ''}`,
+        `Qualification: ${cleanQualification}`,
+        `Experience: ${cleanExperienceYears}`,
+        currentCompany.trim() || currentDesignation.trim()
+          ? `Current Role: ${currentDesignation.trim() || 'N/A'} at ${currentCompany.trim() || 'N/A'}`
+          : '',
+        currentCtc.trim() || expectedCtc.trim() || noticePeriod.trim()
+          ? `CTC & Notice: Current ${currentCtc.trim() || 'N/A'} | Expected ${expectedCtc.trim() || 'N/A'} | Notice ${noticePeriod.trim() || 'N/A'}`
+          : '',
+        cleanSkills ? `Skills: ${cleanSkills}` : '',
+        cleanSummary ? `Career Summary: ${cleanSummary}` : '',
+        cleanMessage ? `Applicant Message: ${cleanMessage}` : '',
+        candidate?.academicDetails && candidate.academicDetails.length > 0
+          ? `Academics: ${candidate.academicDetails
+              .map((a) => `${a.degree} (${a.institution}, ${a.yearOfPassing})`)
+              .join('; ')}`
+          : '',
+        candidate?.workExperience && candidate.workExperience.length > 0
+          ? `Work History: ${candidate.workExperience
+              .map((w) => `${w.designation} at ${w.company} (${w.fromDate} - ${w.currentlyWorking ? 'Present' : w.toDate})`)
+              .join('; ')}`
+          : '',
+        `Resume PDF: ${finalResumeFileName}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
       // 1. Primary Firebase Resume Godam save
       const godamEntry = await createResumeGodamEntryInFirestore({
         entryId,
@@ -578,7 +848,7 @@ export function ApplyJobModal({
         applicantPhone: cleanPhone,
         city: cleanCity,
         qualificationExperience: cleanQualExp,
-        resumeSummary: resumeSummary.trim() || undefined,
+        resumeSummary: combinedResumeSummary || undefined,
         resumeFileName: finalResumeFileName,
         resumeBase64: finalResumeBase64,
         termsAccepted: true,
@@ -603,7 +873,7 @@ export function ApplyJobModal({
               experience: job.experience,
               city: cleanCity,
               qualificationExperience: cleanQualExp,
-              resumeSummary: resumeSummary.trim() || undefined,
+              resumeSummary: combinedResumeSummary || undefined,
               applicantName: cleanName,
               applicantEmail: cleanEmail,
               applicantPhone: cleanPhone,
@@ -624,7 +894,7 @@ export function ApplyJobModal({
               experience: job?.experience || cleanQualExp,
               city: cleanCity,
               qualificationExperience: cleanQualExp,
-              resumeSummary: resumeSummary.trim() || undefined,
+              resumeSummary: combinedResumeSummary || undefined,
               applicantName: cleanName,
               applicantEmail: cleanEmail,
               applicantPhone: cleanPhone,
@@ -648,29 +918,42 @@ export function ApplyJobModal({
           jobId: targetJobId,
           resumeFileName: finalResumeFileName,
           resumeBase64: finalResumeBase64,
-          resumeSummary: resumeSummary.trim() || undefined,
+          resumeSummary: combinedResumeSummary || undefined,
           applicantPhotoBase64: resolvedPhotoBase64 || undefined,
           applicationCompleteness: completionPercent,
         }),
-        submitOpsPortalCandidateApplication({
+        submitApplicationToOpsPortal({
           jobId: job?.id || undefined,
           mandateCode: job?.mandateCode || undefined,
           appliedPosition: cleanPost,
           candidateName: cleanName,
           mobile: cleanPhone,
+          whatsapp: cleanWhatsapp,
           email: cleanEmail,
+          age: age.trim() || undefined,
+          dob: dob.trim() || undefined,
           location: cleanCity,
-          qualification: candidate?.qualification || cleanQualExp,
-          experienceYears: candidate?.experience || cleanQualExp,
-          currentCompany: candidate?.currentCompany || undefined,
-          currentCtc: candidate?.currentCtc || undefined,
-          expectedCtc: candidate?.expectedSalary || undefined,
-          noticePeriod: candidate?.noticePeriod || undefined,
-          skills: candidate?.keySkills?.join(', ') || undefined,
+          address: address.trim() || undefined,
+          photoUrl: safeOpsPhotoUrl || undefined,
+          photoFile: finalPhotoFile,
+          qualification: cleanQualification,
+          experienceYears: cleanExperienceYears,
+          currentCompany: currentCompany.trim() || undefined,
+          currentDesignation: currentDesignation.trim() || undefined,
+          currentCtc: currentCtc.trim() || undefined,
+          expectedCtc: expectedCtc.trim() || undefined,
+          noticePeriod: noticePeriod.trim() || undefined,
+          skills: cleanSkills || undefined,
+          careerSummary: cleanSummary || undefined,
+          resumeFile: finalResumeFile,
+          resumeDataUrl: finalResumeBase64.length <= 700000 ? finalResumeBase64 : undefined,
+          resumeText: structuredResumeText || undefined,
           message:
-            [resumeSummary.trim(), finalResumeFileName ? `Resume PDF: ${finalResumeFileName}` : '']
+            cleanMessage ||
+            [cleanSummary, finalResumeFileName ? `Resume PDF: ${finalResumeFileName}` : '']
               .filter(Boolean)
-              .join(' | ') || undefined,
+              .join(' | ') ||
+            undefined,
         }),
       ]);
 
@@ -860,137 +1143,32 @@ export function ApplyJobModal({
                 )}
               </div>
 
-              {/* 1. Full Name */}
-              <div>
-                <label
-                  htmlFor="apply-name"
-                  className="block text-xs font-semibold text-[#063B7A] mb-1.5"
-                >
-                  Full Name *
-                </label>
-                <div className="relative flex items-center">
-                  <User
-                    className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="apply-name"
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Enter your full name"
-                    className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
-                  />
-                </div>
-              </div>
-
+              {/* 1. Full Name & WhatsApp / Contact */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {/* 2. Mobile Number */}
                 <div>
                   <label
-                    htmlFor="apply-phone"
+                    htmlFor="apply-name"
                     className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                   >
-                    Mobile Number (10-digit) *
+                    Full Name *
                   </label>
                   <div className="relative flex items-center">
-                    <Phone
+                    <User
                       className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
                       aria-hidden="true"
                     />
                     <input
-                      id="apply-phone"
-                      type="tel"
-                      inputMode="numeric"
-                      maxLength={18}
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(normalizeMobileInput(e.target.value))}
-                      placeholder="10-digit mobile number"
-                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                {/* 3. Email */}
-                <div>
-                  <label
-                    htmlFor="apply-email"
-                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
-                  >
-                    Email Address *
-                  </label>
-                  <div className="relative flex items-center">
-                    <Mail
-                      className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="apply-email"
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* 4. Qualification / Experience */}
-              <div>
-                <label
-                  htmlFor="apply-qual-exp"
-                  className="block text-xs font-semibold text-[#063B7A] mb-1.5"
-                >
-                  Qualification &amp; Experience *
-                </label>
-                <div className="relative flex items-center">
-                  <GraduationCap
-                    className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="apply-qual-exp"
-                    type="text"
-                    required
-                    value={qualificationExperience}
-                    onChange={(e) => setQualificationExperience(e.target.value)}
-                    placeholder="e.g. B.Pharm · 4 Years in Pharma Sales"
-                    className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {/* City */}
-                <div>
-                  <label
-                    htmlFor="apply-city"
-                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
-                  >
-                    Current City / Location *
-                  </label>
-                  <div className="relative flex items-center">
-                    <MapPin
-                      className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="apply-city"
+                      id="apply-name"
                       type="text"
                       required
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                      placeholder="e.g. Jaipur, Mumbai, Delhi"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Enter your full name"
                       className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
                     />
                   </div>
                 </div>
 
-                {/* Post Applied */}
                 <div>
                   <label
                     htmlFor="apply-post"
@@ -1019,20 +1197,373 @@ export function ApplyJobModal({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                {/* 2. Mobile Number */}
+                <div>
+                  <label
+                    htmlFor="apply-phone"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Mobile Number *
+                  </label>
+                  <div className="relative flex items-center">
+                    <Phone
+                      className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="apply-phone"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={18}
+                      required
+                      value={phone}
+                      onChange={(e) => {
+                        const nextPhone = normalizeMobileInput(e.target.value);
+                        setPhone(nextPhone);
+                        if (!whatsapp || whatsapp === phone) {
+                          setWhatsapp(nextPhone);
+                        }
+                      }}
+                      placeholder="10-digit mobile"
+                      className="w-full min-h-[44px] pl-10 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                {/* WhatsApp Number */}
+                <div>
+                  <label
+                    htmlFor="apply-whatsapp"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    WhatsApp Number
+                  </label>
+                  <div className="relative flex items-center">
+                    <Phone
+                      className="w-4 h-4 text-[#0A8E43] absolute left-3.5 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="apply-whatsapp"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={18}
+                      value={whatsapp}
+                      onChange={(e) => setWhatsapp(normalizeMobileInput(e.target.value))}
+                      placeholder="10-digit WhatsApp"
+                      className="w-full min-h-[44px] pl-10 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                {/* 3. Email */}
+                <div>
+                  <label
+                    htmlFor="apply-email"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Email Address *
+                  </label>
+                  <div className="relative flex items-center">
+                    <Mail
+                      className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="apply-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full min-h-[44px] pl-10 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* DOB, Age & Current City */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="apply-dob"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Date of Birth
+                  </label>
+                  <input
+                    id="apply-dob"
+                    type="date"
+                    value={dob}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDob(val);
+                      const computed = calculateAgeFromDob(val);
+                      if (computed) setAge(computed);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="apply-age"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Age (Years)
+                  </label>
+                  <input
+                    id="apply-age"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={20}
+                    value={age}
+                    onChange={(e) => setAge(e.target.value)}
+                    placeholder="e.g. 28"
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="apply-city"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Current City / Location *
+                  </label>
+                  <div className="relative flex items-center">
+                    <MapPin
+                      className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="apply-city"
+                      type="text"
+                      required
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      placeholder="e.g. Jaipur, Delhi"
+                      className="w-full min-h-[44px] pl-10 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Full Address */}
+              <div>
+                <label
+                  htmlFor="apply-address"
+                  className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                >
+                  Full Residential Address
+                </label>
+                <input
+                  id="apply-address"
+                  type="text"
+                  maxLength={400}
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="House/Flat No., Street, Locality, City, State & PIN Code"
+                  className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                />
+              </div>
+
+              {/* Qualification & Total Experience */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="apply-qualification"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Highest Qualification *
+                  </label>
+                  <div className="relative flex items-center">
+                    <GraduationCap
+                      className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="apply-qualification"
+                      type="text"
+                      required
+                      value={qualification}
+                      onChange={(e) => setQualification(e.target.value)}
+                      placeholder="e.g. B.Pharm, MBBS, MBA, B.Tech"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="apply-experience-years"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Total Experience (Years) *
+                  </label>
+                  <input
+                    id="apply-experience-years"
+                    type="text"
+                    required
+                    value={experienceYears}
+                    onChange={(e) => setExperienceYears(e.target.value)}
+                    placeholder="e.g. 4 Years or Fresher"
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                  />
+                </div>
+              </div>
+
+              {/* Current Company & Current Designation */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="apply-current-company"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Current / Last Organization
+                  </label>
+                  <input
+                    id="apply-current-company"
+                    type="text"
+                    value={currentCompany}
+                    onChange={(e) => setCurrentCompany(e.target.value)}
+                    placeholder="e.g. Sun Pharma, Apollo Hospitals, Fresher"
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="apply-current-designation"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Current / Last Designation
+                  </label>
+                  <input
+                    id="apply-current-designation"
+                    type="text"
+                    value={currentDesignation}
+                    onChange={(e) => setCurrentDesignation(e.target.value)}
+                    placeholder="e.g. Area Sales Manager, QA Executive"
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                  />
+                </div>
+              </div>
+
+              {/* Current CTC, Expected CTC & Notice Period */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="apply-current-ctc"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Current CTC
+                  </label>
+                  <input
+                    id="apply-current-ctc"
+                    type="text"
+                    value={currentCtc}
+                    onChange={(e) => setCurrentCtc(e.target.value)}
+                    placeholder="e.g. 6.5 LPA"
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="apply-expected-ctc"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Expected CTC
+                  </label>
+                  <input
+                    id="apply-expected-ctc"
+                    type="text"
+                    value={expectedCtc}
+                    onChange={(e) => setExpectedCtc(e.target.value)}
+                    placeholder="e.g. 8.5 LPA"
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="apply-notice-period"
+                    className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                  >
+                    Notice Period
+                  </label>
+                  <input
+                    id="apply-notice-period"
+                    type="text"
+                    list="apply-notice-options"
+                    value={noticePeriod}
+                    onChange={(e) => setNoticePeriod(e.target.value)}
+                    placeholder="e.g. Immediate, 30 Days"
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                  />
+                  <datalist id="apply-notice-options">
+                    <option value="Immediate" />
+                    <option value="15 Days" />
+                    <option value="30 Days" />
+                    <option value="45 Days" />
+                    <option value="60 Days" />
+                    <option value="90 Days" />
+                  </datalist>
+                </div>
+              </div>
+
+              {/* Key Skills */}
+              <div>
+                <label
+                  htmlFor="apply-skills"
+                  className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                >
+                  Key Skills &amp; Core Competencies *
+                </label>
+                <input
+                  id="apply-skills"
+                  type="text"
+                  value={skills}
+                  onChange={(e) => setSkills(e.target.value)}
+                  placeholder="e.g. Pharma Sales, ICU Care, QA/QC, Regulatory Affairs, Tally, React"
+                  className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                />
+              </div>
+
               {/* Career Summary */}
               <div>
                 <label
                   htmlFor="apply-summary"
                   className="block text-xs font-semibold text-[#063B7A] mb-1.5"
                 >
-                  Key Skills, Current Organization &amp; Notice Period *
+                  Career Summary / Profile Bio *
                 </label>
                 <textarea
                   id="apply-summary"
                   rows={2}
-                  value={resumeSummary}
-                  onChange={(e) => setResumeSummary(e.target.value)}
-                  placeholder="Share your current designation, key skills, expected CTC, and notice period (helps achieve 100% completion)"
+                  value={careerSummary}
+                  onChange={(e) => setCareerSummary(e.target.value)}
+                  placeholder="Summarize your core achievements, therapeutic/industry domain, and target responsibilities"
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 resize-none"
+                />
+              </div>
+
+              {/* Message / Cover Note */}
+              <div>
+                <label
+                  htmlFor="apply-message"
+                  className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                >
+                  Message / Cover Note to Recruiter
+                </label>
+                <textarea
+                  id="apply-message"
+                  rows={2}
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder="Optional note regarding relocation readiness, interview availability, or relevant highlights"
                   className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15 resize-none"
                 />
               </div>
@@ -1108,6 +1639,7 @@ export function ApplyJobModal({
                             setPhotoBase64('');
                             setPhotoPreviewUrl('');
                             setPhotoLabel('');
+                            setPhotoFileObj(null);
                             if (photoInputRef.current) photoInputRef.current.value = '';
                           }}
                           aria-label="Remove applicant photo"
@@ -1176,6 +1708,7 @@ export function ApplyJobModal({
                         onChange={() => {
                           setUseProfileResume(true);
                           setCustomResume(null);
+                          setCustomResumeFile(null);
                           setMissingResumePrompt(false);
                           if (fileInputRef.current) fileInputRef.current.value = '';
                         }}

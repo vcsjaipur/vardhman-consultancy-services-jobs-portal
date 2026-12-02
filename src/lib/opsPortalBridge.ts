@@ -1,15 +1,16 @@
 import { initializeApp, getApps } from 'firebase/app';
 import {
+  getFirestore,
   collection,
   doc,
-  getFirestore,
+  setDoc,
   onSnapshot,
   query,
-  serverTimestamp,
-  setDoc,
   where,
+  serverTimestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 
 const opsPortalConfig = {
   apiKey: "AIzaSyBVrqMN8Ia5sgKzsQMOhEHjd0PGdn_HW5g",
@@ -22,7 +23,9 @@ const opsPortalConfig = {
 
 const existingOpsApp = getApps().find((a) => a.name === 'vcsOpsPortal');
 const opsApp = existingOpsApp || initializeApp(opsPortalConfig, 'vcsOpsPortal');
+
 export const opsDb = getFirestore(opsApp, "ai-studio-4c14a740-576a-4f7b-a347-eaa56d111480");
+export const opsStorage = getStorage(opsApp);
 
 export interface OpsPublishedJob {
   id: string;
@@ -48,16 +51,27 @@ export interface OpsCandidateApplicationInput {
   appliedPosition: string;
   candidateName: string;
   mobile: string;
+  whatsapp?: string;
   email: string;
+  age?: string;
+  dob?: string;
   location?: string;
+  address?: string;
+  photoUrl?: string;
+  photoFile?: File | null;
   qualification?: string;
   experienceYears?: string;
   currentCompany?: string;
+  currentDesignation?: string;
   currentCtc?: string;
   expectedCtc?: string;
   noticePeriod?: string;
   skills?: string;
+  careerSummary?: string;
   resumeLink?: string;
+  resumeFile?: File | null;
+  resumeDataUrl?: string;
+  resumeText?: string;
   message?: string;
 }
 
@@ -73,22 +87,25 @@ export interface OpsClientQueryInput {
   message?: string;
 }
 
-const clamp = (val: string | undefined, max: number) =>
-  (val || '').trim().slice(0, max);
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 
-const makeBridgeId = (prefix: string) =>
-  `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-// 1. Live active jobs published from Vardhman Consultancy Operations Portal
-export function subscribeOpsPortalJobs(
-  onUpdate: (jobs: OpsPublishedJob[]) => void,
+// 1. Live Published Jobs (Ops Portal -> JobsNia.com)
+export function subscribeOpsLiveJobs(
+  callback: (jobs: OpsPublishedJob[]) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
   const q = query(collection(opsDb, 'publishedJobs'), where('isActive', '==', true));
   return onSnapshot(
     q,
-    (snapshot) => {
-      onUpdate(snapshot.docs.map((d) => d.data() as OpsPublishedJob));
+    (snap) => {
+      callback(snap.docs.map((d) => d.data() as OpsPublishedJob));
     },
     (err) => {
       if (onError) onError(err);
@@ -96,76 +113,107 @@ export function subscribeOpsPortalJobs(
   );
 }
 
-// 2. Send candidate application / resume submission to Operations Portal
-export async function submitOpsPortalCandidateApplication(
+// 2. Candidate Application + Resume PDF + All Form Details (JobsNia.com -> Ops Portal)
+export async function submitApplicationToOpsPortal(
   input: OpsCandidateApplicationInput
 ): Promise<string> {
-  const id = makeBridgeId('wapp');
-  const mobile = clamp(input.mobile, 20);
-  const email = clamp(input.email, 150);
+  const id = `wapp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  let finalResumeLink = input.resumeLink || '';
+  let finalResumeDataUrl = input.resumeDataUrl || '';
+  const finalResumeFileName = input.resumeFile?.name || '';
+  const finalResumeMimeType = input.resumeFile?.type || '';
+  let finalPhotoUrl = input.photoUrl || '';
 
-  if (mobile.length < 6) {
-    throw new Error('Valid mobile number (at least 6 characters) is required.');
+  if (input.resumeFile) {
+    try {
+      const dataUrl = await fileToDataUrl(input.resumeFile);
+      if (dataUrl.length <= 680000) finalResumeDataUrl = dataUrl;
+    } catch {
+      // Ignore FileReader error and keep any fallback resumeDataUrl
+    }
+    if (!finalResumeLink) {
+      try {
+        const storageRef = ref(opsStorage, `websiteResumes/${id}_${input.resumeFile.name}`);
+        await uploadBytes(storageRef, input.resumeFile);
+        finalResumeLink = await getDownloadURL(storageRef);
+      } catch {
+        // Storage upload fallback handled via resumeDataUrl / primary Resume Portal
+      }
+    }
   }
-  if (email.length < 5) {
-    throw new Error('Valid email address is required.');
+
+  if (input.photoFile && !finalPhotoUrl) {
+    try {
+      const photoData = await fileToDataUrl(input.photoFile);
+      if (photoData.length <= 145000) finalPhotoUrl = photoData;
+    } catch {
+      // Ignore FileReader error for photo
+    }
   }
 
   await setDoc(doc(opsDb, 'websiteApplications', id), {
     id,
     ownerId: '',
-    jobId: clamp(input.jobId, 128),
-    mandateCode: clamp(input.mandateCode, 40),
-    appliedPosition: clamp(input.appliedPosition || 'General Application', 200),
-    candidateName: clamp(input.candidateName || 'Candidate', 150),
-    mobile,
-    email,
-    location: clamp(input.location, 120),
-    qualification: clamp(input.qualification, 200),
-    experienceYears: clamp(input.experienceYears, 30),
-    currentCompany: clamp(input.currentCompany, 150),
-    currentCtc: clamp(input.currentCtc, 50),
-    expectedCtc: clamp(input.expectedCtc, 50),
-    noticePeriod: clamp(input.noticePeriod, 60),
-    skills: clamp(input.skills, 600),
-    resumeLink: clamp(input.resumeLink, 1000),
-    message: clamp(input.message, 2000),
+    jobId: String(input.jobId || '').slice(0, 128),
+    mandateCode: String(input.mandateCode || '').slice(0, 40),
+    appliedPosition: String(input.appliedPosition || 'Candidate Application').slice(0, 200),
+    candidateName: String(input.candidateName || '').slice(0, 150),
+    mobile: String(input.mobile || '').slice(0, 20),
+    whatsapp: String(input.whatsapp || input.mobile || '').slice(0, 30),
+    email: String(input.email || '').slice(0, 150),
+    age: String(input.age || '').slice(0, 20),
+    dob: String(input.dob || '').slice(0, 30),
+    location: String(input.location || '').slice(0, 120),
+    address: String(input.address || '').slice(0, 400),
+    photoUrl: String(finalPhotoUrl || '').slice(0, 150000),
+    qualification: String(input.qualification || '').slice(0, 200),
+    experienceYears: String(input.experienceYears || '').slice(0, 30),
+    currentCompany: String(input.currentCompany || '').slice(0, 150),
+    currentDesignation: String(input.currentDesignation || '').slice(0, 150),
+    currentCtc: String(input.currentCtc || '').slice(0, 50),
+    expectedCtc: String(input.expectedCtc || '').slice(0, 50),
+    noticePeriod: String(input.noticePeriod || '').slice(0, 60),
+    skills: String(input.skills || '').slice(0, 1500),
+    careerSummary: String(input.careerSummary || '').slice(0, 4000),
+    resumeLink: String(finalResumeLink || '').slice(0, 2000),
+    resumeFileName: String(finalResumeFileName || '').slice(0, 255),
+    resumeMimeType: String(finalResumeMimeType || '').slice(0, 100),
+    resumeDataUrl: String(finalResumeDataUrl || '').slice(0, 700000),
+    resumeText: String(input.resumeText || '').slice(0, 80000),
+    message: String(input.message || '').slice(0, 2000),
     status: 'New',
     importedCvId: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-
   return id;
 }
 
-// 3. Send employer / client hiring query to Operations Portal
-export async function submitOpsPortalClientQuery(
+// 3. Employer / Client Hiring Queries (JobsNia.com -> Ops Portal)
+export async function submitClientQueryToOpsPortal(
   input: OpsClientQueryInput
 ): Promise<string> {
-  const id = makeBridgeId('wcq');
-  const mobile = clamp(input.mobile, 30);
-
-  if (mobile.length < 6) {
-    throw new Error('Valid contact mobile number (at least 6 characters) is required.');
-  }
-
+  const id = `wcq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   await setDoc(doc(opsDb, 'websiteClientQueries', id), {
     id,
     ownerId: '',
-    companyName: clamp(input.companyName, 200),
-    contactPerson: clamp(input.contactPerson, 150),
-    mobile,
-    email: clamp(input.email, 150),
-    location: clamp(input.location, 150),
-    positionRequired: clamp(input.positionRequired, 200),
-    openingsCount: Math.max(1, Math.min(5000, Number(input.openingsCount) || 1)),
-    ctcBudget: clamp(input.ctcBudget, 80),
-    message: clamp(input.message, 4000),
+    companyName: String(input.companyName || '').slice(0, 200),
+    contactPerson: String(input.contactPerson || '').slice(0, 150),
+    mobile: String(input.mobile || '').slice(0, 30),
+    email: String(input.email || '').slice(0, 150),
+    location: String(input.location || '').slice(0, 150),
+    positionRequired: String(input.positionRequired || '').slice(0, 200),
+    openingsCount: Math.max(1, Number(input.openingsCount) || 1),
+    ctcBudget: String(input.ctcBudget || '').slice(0, 80),
+    message: String(input.message || '').slice(0, 4000),
     status: 'New',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-
   return id;
 }
+
+// Backwards-compatible aliases for existing portal callers
+export const subscribeOpsPortalJobs = subscribeOpsLiveJobs;
+export const submitOpsPortalCandidateApplication = submitApplicationToOpsPortal;
+export const submitOpsPortalClientQuery = submitClientQueryToOpsPortal;

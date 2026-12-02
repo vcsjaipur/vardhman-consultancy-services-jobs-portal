@@ -50,7 +50,7 @@ import {
 } from '../utils/firestorePortal';
 import { toFriendlyPortalError } from '../utils/jobHelpers';
 import { submitCompanyRequirementToSharedPortal } from '../utils/sharedPortalFirestore';
-import { submitOpsPortalClientQuery } from '../lib/opsPortalBridge';
+import { submitClientQueryToOpsPortal } from '../lib/opsPortalBridge';
 import { PORTAL_BRAND_LOGO_SRC } from './Header';
 import { DashboardCardSkeleton } from './SkeletonLoaders';
 
@@ -432,7 +432,7 @@ export function EmployerDashboardPage({
         jobDescription: description.trim(),
       });
 
-      await submitOpsPortalClientQuery({
+      await submitClientQueryToOpsPortal({
         companyName: candidate.companyName || candidate.name,
         contactPerson: candidate.name,
         mobile: cleanPhone,

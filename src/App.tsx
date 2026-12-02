@@ -124,7 +124,7 @@ import {
 } from './utils/jobHelpers';
 import {
   OpsPublishedJob,
-  subscribeOpsPortalJobs,
+  subscribeOpsLiveJobs,
 } from './lib/opsPortalBridge';
 import {
   addLocalSearchHistoryItem,
@@ -730,7 +730,7 @@ export default function App() {
       }
     );
 
-    const unsubscribeOpsPortalJobs = subscribeOpsPortalJobs(
+    const unsubscribeOpsPortalJobs = subscribeOpsLiveJobs(
       (opsJobs) => {
         opsPortalJobsRef.current = opsJobs
           .map(mapOpsPublishedJobToJobListing)

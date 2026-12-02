@@ -40,8 +40,47 @@ import {
   submitCandidateApplicationToSharedPortal,
   syncResumeProfileToSharedCandidates,
 } from '../utils/sharedPortalFirestore';
-import { submitOpsPortalCandidateApplication } from '../lib/opsPortalBridge';
+import { submitApplicationToOpsPortal } from '../lib/opsPortalBridge';
 import { computeSmartMatch } from '../utils/smartMatch';
+
+function calculateAgeFromDob(dobStr: string | null | undefined): string {
+  const trimmed = (dobStr || '').trim();
+  if (!trimmed) return '';
+  const dobDate = new Date(trimmed);
+  if (Number.isNaN(dobDate.getTime())) return '';
+  const today = new Date();
+  let ageYears = today.getFullYear() - dobDate.getFullYear();
+  const monthDiff = today.getMonth() - dobDate.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dobDate.getDate())) {
+    ageYears -= 1;
+  }
+  if (ageYears < 14 || ageYears > 99) return '';
+  return String(ageYears);
+}
+
+function dataUrlToFile(
+  dataUrl: string,
+  fileName: string,
+  fallbackMime = 'application/octet-stream'
+): File | null {
+  try {
+    if (!dataUrl.startsWith('data:')) return null;
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return null;
+    const header = dataUrl.slice(5, commaIdx);
+    const mime = header.split(';')[0] || fallbackMime;
+    const base64Part = dataUrl.slice(commaIdx + 1);
+    const binary = atob(base64Part);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new File([bytes], fileName, { type: mime });
+  } catch {
+    return null;
+  }
+}
 
 interface CareerAutomationHubProps {
   candidate: CandidateProfile;
@@ -339,6 +378,7 @@ export function CareerAutomationHub({
         }
         void (async () => {
           let savedPdfBase64 = '';
+          let savedPhotoDataUrl = '';
           const token = getStoredToken();
           if (
             token &&
@@ -368,15 +408,87 @@ export function CareerAutomationHub({
             }
           }
 
-          const qualExp = [
-            saved.candidate.qualification,
-            saved.candidate.experience,
-          ]
-            .filter(Boolean)
-            .join(' · ') || 'Qualified Candidate';
+          if (saved.candidate.photoUrl) {
+            if (saved.candidate.photoUrl.startsWith('data:')) {
+              if (saved.candidate.photoUrl.length <= 145000) {
+                savedPhotoDataUrl = saved.candidate.photoUrl;
+              }
+            } else {
+              try {
+                const photoRes = await fetch(saved.candidate.photoUrl, {
+                  headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                });
+                if (photoRes.ok) {
+                  const photoBlob = await photoRes.blob();
+                  const photoData = await new Promise<string>((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = () =>
+                      resolve(typeof reader.result === 'string' ? reader.result : '');
+                    reader.onerror = () => resolve('');
+                    reader.readAsDataURL(photoBlob);
+                  });
+                  if (photoData.length <= 145000) {
+                    savedPhotoDataUrl = photoData;
+                  }
+                }
+              } catch {
+                savedPhotoDataUrl = '';
+              }
+            }
+          }
+
+          const qualExp =
+            [saved.candidate.qualification, saved.candidate.experience]
+              .filter(Boolean)
+              .join(' · ') || 'Qualified Candidate';
+          const candSkills = (saved.candidate.keySkills || []).join(', ');
+          const candSummary =
+            saved.candidate.careerSummary ||
+            saved.candidate.resumeSummary ||
+            saved.candidate.profileSummary ||
+            '';
+          const candAddress =
+            saved.candidate.fullAddress ||
+            [
+              saved.candidate.districtCity,
+              saved.candidate.city,
+              saved.candidate.state,
+              saved.candidate.pinCode,
+            ]
+              .filter(Boolean)
+              .join(', ');
+          const candAge = calculateAgeFromDob(saved.candidate.dob);
+          const candPhotoFile = savedPhotoDataUrl
+            ? dataUrlToFile(savedPhotoDataUrl, 'candidate_photo.jpg', 'image/jpeg')
+            : null;
 
           for (const app of runRes.applications) {
             const matchedJob = approvedJobs.find((j) => j.id === app.jobId);
+            const resumeFileName =
+              app.resumeFileName || saved.candidate.resumeFileName || 'resume.pdf';
+            const resumeFileObj = savedPdfBase64
+              ? dataUrlToFile(savedPdfBase64, resumeFileName, 'application/pdf')
+              : null;
+            const autoMessage =
+              candSummary || `Auto-Applied (${resumeFileName})`;
+            const structuredResumeText = [
+              `Candidate Name: ${app.applicantName || saved.candidate.name}`,
+              `Applied Position: ${app.jobTitle}${matchedJob?.mandateCode ? ` (Mandate: ${matchedJob.mandateCode})` : ''}`,
+              `Mobile: ${app.applicantPhone || saved.candidate.phone}`,
+              `Email: ${app.applicantEmail || saved.candidate.email}`,
+              `Location: ${app.location || saved.candidate.city || 'India'}${candAddress ? ` | Address: ${candAddress}` : ''}`,
+              `Qualification: ${saved.candidate.qualification || qualExp}`,
+              `Experience: ${saved.candidate.experience || 'N/A'}`,
+              saved.candidate.currentCompany || saved.candidate.designation
+                ? `Current Role: ${saved.candidate.designation || 'N/A'} at ${saved.candidate.currentCompany || 'N/A'}`
+                : '',
+              candSkills ? `Skills: ${candSkills}` : '',
+              candSummary ? `Career Summary: ${candSummary}` : '',
+              `Resume PDF: ${resumeFileName}`,
+            ]
+              .filter(Boolean)
+              .join('\n');
+
             void submitCandidateApplicationToSharedPortal({
               name: app.applicantName || saved.candidate.name,
               email: app.applicantEmail || saved.candidate.email,
@@ -386,29 +498,40 @@ export function CareerAutomationHub({
               qualificationExperience: qualExp,
               termsAccepted: true,
               jobId: app.jobId,
-              resumeFileName:
-                app.resumeFileName || saved.candidate.resumeFileName || 'resume.pdf',
+              resumeFileName,
               resumeBase64: savedPdfBase64,
             }).catch(() => null);
 
-            await submitOpsPortalCandidateApplication({
+            await submitApplicationToOpsPortal({
               jobId: app.jobId || undefined,
               mandateCode: matchedJob?.mandateCode || undefined,
               appliedPosition: app.jobTitle,
               candidateName: app.applicantName || saved.candidate.name,
               mobile: app.applicantPhone || saved.candidate.phone,
+              whatsapp: saved.candidate.whatsappNumber || app.applicantPhone || saved.candidate.phone,
               email: app.applicantEmail || saved.candidate.email,
+              age: candAge || undefined,
+              dob: saved.candidate.dob || undefined,
               location: app.location || saved.candidate.city || 'India',
+              address: candAddress || undefined,
+              photoUrl: savedPhotoDataUrl || undefined,
+              photoFile: candPhotoFile,
               qualification: saved.candidate.qualification || qualExp,
-              experienceYears: saved.candidate.experience || undefined,
+              experienceYears: saved.candidate.experience || qualExp,
               currentCompany: saved.candidate.currentCompany || undefined,
+              currentDesignation: saved.candidate.designation || saved.candidate.preferredRole || undefined,
               currentCtc: saved.candidate.currentCtc || undefined,
               expectedCtc: saved.candidate.expectedSalary || undefined,
               noticePeriod: saved.candidate.noticePeriod || undefined,
-              skills: saved.candidate.keySkills?.join(', ') || undefined,
-              message:
-                saved.candidate.resumeSummary ||
-                `Auto-Applied (${app.resumeFileName || saved.candidate.resumeFileName || 'resume.pdf'})`,
+              skills: candSkills || undefined,
+              careerSummary: candSummary || undefined,
+              resumeFile: resumeFileObj,
+              resumeDataUrl:
+                savedPdfBase64 && savedPdfBase64.length <= 700000
+                  ? savedPdfBase64
+                  : undefined,
+              resumeText: structuredResumeText || undefined,
+              message: autoMessage,
             }).catch(() => null);
 
             if (savedPdfBase64) {
@@ -422,8 +545,7 @@ export function CareerAutomationHub({
                 applicantPhone: app.applicantPhone || saved.candidate.phone,
                 city: app.location || saved.candidate.city || 'India',
                 qualificationExperience: qualExp,
-                resumeFileName:
-                  app.resumeFileName || saved.candidate.resumeFileName || 'resume.pdf',
+                resumeFileName,
                 resumeBase64: savedPdfBase64,
                 termsAccepted: true,
               }).catch(() => null);

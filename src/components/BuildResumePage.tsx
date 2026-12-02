@@ -297,10 +297,23 @@ export function BuildResumePage({
       doc.save(fileName);
       setDownloadedFileName(fileName);
 
+      const builtResumeText = [
+        `Candidate: ${cleanName}`,
+        `Phone: ${cleanPhone}`,
+        `Email: ${cleanEmail}`,
+        `City: ${form.city.trim()}`,
+        `Career Objective: ${form.careerObjective.trim()}`,
+        `Experience: ${form.experience.trim()}`,
+        `Education: ${form.education.trim()}`,
+        `Skills: ${parsedSkills.join(', ')}`,
+        `Generated Resume PDF: ${fileName}`,
+      ].join('\n');
+
       const builtResume: PreAttachedResumeFile = {
         fileName,
         base64: normalizedPdfBase64,
         sizeBytes: Math.max(1024, Math.round((normalizedPdfBase64.length * 3) / 4)),
+        resumeText: builtResumeText,
       };
       onResumeBuilt?.(builtResume);
 

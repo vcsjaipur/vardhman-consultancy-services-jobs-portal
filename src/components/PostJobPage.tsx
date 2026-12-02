@@ -38,7 +38,7 @@ import {
   checkCrossRoleConflictInSharedPortal,
   submitCompanyRequirementToSharedPortal,
 } from '../utils/sharedPortalFirestore';
-import { submitOpsPortalClientQuery } from '../lib/opsPortalBridge';
+import { submitClientQueryToOpsPortal } from '../lib/opsPortalBridge';
 import { PORTAL_BRAND_LOGO_SRC } from './Header';
 
 const POST_JOB_DRAFT_KEY = 'vcs_draft_post_job_v1';
@@ -283,7 +283,7 @@ export function PostJobPage({
         jobDescription: fullJdDescription,
       });
 
-      await submitOpsPortalClientQuery({
+      await submitClientQueryToOpsPortal({
         companyName: companyName.trim(),
         contactPerson: contactPerson.trim(),
         mobile: cleanPhone,

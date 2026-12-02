@@ -17,7 +17,7 @@ import {
 } from '../utils/formDraftStorage';
 import { toFriendlyPortalError } from '../utils/jobHelpers';
 import { submitClientQueryToSharedPortal } from '../utils/sharedPortalFirestore';
-import { submitOpsPortalClientQuery } from '../lib/opsPortalBridge';
+import { submitClientQueryToOpsPortal } from '../lib/opsPortalBridge';
 
 const CONTACT_DRAFT_KEY = 'vcs_draft_contact_us_v1';
 
@@ -91,7 +91,7 @@ export function ContactUsPage({ onBackHome }: ContactUsPageProps) {
         message: fullQueryMessage,
       });
 
-      await submitOpsPortalClientQuery({
+      await submitClientQueryToOpsPortal({
         companyName: companyName.trim() || 'General Contact Inquiry',
         contactPerson: name.trim(),
         mobile: phone.trim(),

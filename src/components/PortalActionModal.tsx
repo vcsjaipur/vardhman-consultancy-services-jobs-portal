@@ -9,7 +9,7 @@ import {
 import { submitContactInquiry } from '../utils/candidateApi';
 import { maskCompanyName, toFriendlyPortalError } from '../utils/jobHelpers';
 import { submitClientQueryToSharedPortal } from '../utils/sharedPortalFirestore';
-import { submitOpsPortalClientQuery } from '../lib/opsPortalBridge';
+import { submitClientQueryToOpsPortal } from '../lib/opsPortalBridge';
 
 const PORTAL_CONTACT_DRAFT_KEY = 'vcs_draft_portal_contact_v1';
 
@@ -160,7 +160,7 @@ export function PortalActionModal({
         phone: phone.trim(),
         message: message.trim(),
       });
-      await submitOpsPortalClientQuery({
+      await submitClientQueryToOpsPortal({
         companyName: 'Quick Contact Inquiry',
         contactPerson: name.trim(),
         mobile: phone.trim(),
