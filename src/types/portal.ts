@@ -39,6 +39,7 @@ export interface JobListing {
   recruiterPhone?: string;
   employerId?: string;
   status?: JobApprovalStatus;
+  mandateCode?: string;
 }
 
 export type PortalPageView =

@@ -40,6 +40,7 @@ import {
   submitCandidateApplicationToSharedPortal,
   syncResumeProfileToSharedCandidates,
 } from '../utils/sharedPortalFirestore';
+import { submitOpsPortalCandidateApplication } from '../lib/opsPortalBridge';
 import { computeSmartMatch } from '../utils/smartMatch';
 
 interface CareerAutomationHubProps {
@@ -375,6 +376,7 @@ export function CareerAutomationHub({
             .join(' · ') || 'Qualified Candidate';
 
           for (const app of runRes.applications) {
+            const matchedJob = approvedJobs.find((j) => j.id === app.jobId);
             void submitCandidateApplicationToSharedPortal({
               name: app.applicantName || saved.candidate.name,
               email: app.applicantEmail || saved.candidate.email,
@@ -387,6 +389,26 @@ export function CareerAutomationHub({
               resumeFileName:
                 app.resumeFileName || saved.candidate.resumeFileName || 'resume.pdf',
               resumeBase64: savedPdfBase64,
+            }).catch(() => null);
+
+            await submitOpsPortalCandidateApplication({
+              jobId: app.jobId || undefined,
+              mandateCode: matchedJob?.mandateCode || undefined,
+              appliedPosition: app.jobTitle,
+              candidateName: app.applicantName || saved.candidate.name,
+              mobile: app.applicantPhone || saved.candidate.phone,
+              email: app.applicantEmail || saved.candidate.email,
+              location: app.location || saved.candidate.city || 'India',
+              qualification: saved.candidate.qualification || qualExp,
+              experienceYears: saved.candidate.experience || undefined,
+              currentCompany: saved.candidate.currentCompany || undefined,
+              currentCtc: saved.candidate.currentCtc || undefined,
+              expectedCtc: saved.candidate.expectedSalary || undefined,
+              noticePeriod: saved.candidate.noticePeriod || undefined,
+              skills: saved.candidate.keySkills?.join(', ') || undefined,
+              message:
+                saved.candidate.resumeSummary ||
+                `Auto-Applied (${app.resumeFileName || saved.candidate.resumeFileName || 'resume.pdf'})`,
             }).catch(() => null);
 
             if (savedPdfBase64) {

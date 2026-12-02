@@ -116,10 +116,15 @@ import {
   startOfflineApiDaemon,
 } from './utils/offlineSyncManager';
 import {
+  CONFIDENTIAL_COMPANY_LABEL,
   filterJobsList,
   loadSavedJobIds,
   persistSavedJobIds,
 } from './utils/jobHelpers';
+import {
+  OpsPublishedJob,
+  subscribeOpsPortalJobs,
+} from './lib/opsPortalBridge';
 import {
   addLocalSearchHistoryItem,
   loadLocalSearchHistory,
@@ -319,6 +324,46 @@ function mergeJobsLists(...lists: JobListing[][]): JobListing[] {
   });
 }
 
+function mapOpsPublishedJobToJobListing(opsJob: OpsPublishedJob): JobListing {
+  const id = String(opsJob.id || opsJob.mandateId || '').trim();
+  const title = String(opsJob.position || 'Job Opening').trim();
+  const company = String(opsJob.companyName || CONFIDENTIAL_COMPANY_LABEL).trim();
+  const publishedDate = String(opsJob.publishedDate || '').trim();
+  const parsedDateMs = publishedDate ? Date.parse(publishedDate) : NaN;
+  const createdAt = !Number.isNaN(parsedDateMs)
+    ? new Date(parsedDateMs).toISOString()
+    : new Date().toISOString();
+  const postedAt = publishedDate || createdAt.slice(0, 10);
+  const openingsCount = Math.max(1, Number(opsJob.openingsCount) || 1);
+
+  return {
+    id,
+    title,
+    jobTitle: title,
+    designation: title,
+    company,
+    clientName: opsJob.companyName || '',
+    companyMasked: CONFIDENTIAL_COMPANY_LABEL,
+    location: String(opsJob.location || 'Pan India').trim(),
+    experience: String(opsJob.experienceRequired || 'As per JD').trim(),
+    salary: String(opsJob.ctcBudget || 'Negotiable').trim(),
+    postedAt,
+    createdAt,
+    description: String(opsJob.jdSummary || '').trim(),
+    jobDescription: String(opsJob.jdSummary || '').trim(),
+    qualification: '',
+    skills: title ? [title] : ['Relevant Experience'],
+    openings: openingsCount,
+    openingsCount,
+    jobType: 'Full-Time',
+    lastDateToApply: 'Open Until Filled',
+    recruiterEmail: opsJob.applyEmail || undefined,
+    recruiterPhone: opsJob.applyWhatsapp || undefined,
+    status: 'Approved',
+    mandateCode: opsJob.mandateCode || undefined,
+  };
+}
+
 export default function App() {
   const initialRoute = parseRouteFromHash();
   const [currentPage, setCurrentPage] = useState<PortalPageView>(initialRoute.page);
@@ -435,11 +480,13 @@ export default function App() {
   const restoringGoogleRef = useRef(false);
   const sharedActiveJobsRef = useRef<JobListing[]>([]);
   const primaryPublicJobsRef = useRef<JobListing[]>([]);
+  const opsPortalJobsRef = useRef<JobListing[]>([]);
 
   const applyMergedApprovedJobs = () => {
     const merged = mergeJobsLists(
       sharedActiveJobsRef.current,
-      primaryPublicJobsRef.current
+      primaryPublicJobsRef.current,
+      opsPortalJobsRef.current
     );
     setApprovedJobs(merged);
     setTotalApprovedJobsCount(merged.length);
@@ -636,6 +683,30 @@ export default function App() {
       }
     );
 
+    const unsubscribeOpsPortalJobs = subscribeOpsPortalJobs(
+      (opsJobs) => {
+        opsPortalJobsRef.current = opsJobs
+          .map(mapOpsPublishedJobToJobListing)
+          .filter((j) => Boolean(j.id));
+        applyMergedApprovedJobs();
+        setIsLoadingPublicJobs(false);
+        markAdminFeedHealthy('ops-portal-jobs');
+      },
+      (err) => {
+        setIsLoadingPublicJobs(false);
+        reportAdminError(
+          buildFirestoreSubscriptionError({
+            feedKey: 'ops-portal-jobs',
+            sourceLabel: 'Operations Portal Published Jobs',
+            database: 'shared',
+            operationType: 'list',
+            path: 'publishedJobs',
+            error: err,
+          })
+        );
+      }
+    );
+
     void loadApprovedJobs();
     loadInsightsFeed();
 
@@ -682,6 +753,7 @@ export default function App() {
       stopApiDaemon();
       unsubscribeSharedJobs();
       unsubscribePrimaryJobs();
+      unsubscribeOpsPortalJobs();
       window.removeEventListener('online', refreshCrossDeviceLiveData);
       document.removeEventListener('visibilitychange', handleVisibilityRefresh);
     };

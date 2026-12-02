@@ -38,6 +38,7 @@ import {
   checkCrossRoleConflictInSharedPortal,
   submitCompanyRequirementToSharedPortal,
 } from '../utils/sharedPortalFirestore';
+import { submitOpsPortalClientQuery } from '../lib/opsPortalBridge';
 import { PORTAL_BRAND_LOGO_SRC } from './Header';
 
 const POST_JOB_DRAFT_KEY = 'vcs_draft_post_job_v1';
@@ -281,6 +282,18 @@ export function PostJobPage({
         vacancyCount: openingsNum,
         jobDescription: fullJdDescription,
       });
+
+      await submitOpsPortalClientQuery({
+        companyName: companyName.trim(),
+        contactPerson: contactPerson.trim(),
+        mobile: cleanPhone,
+        email: cleanEmail,
+        location: city.trim(),
+        positionRequired: postRequired.trim(),
+        openingsCount: openingsNum,
+        ctcBudget: salary,
+        message: jobDescription.trim(),
+      }).catch(() => null);
 
       if (candidate && getStoredToken()) {
         try {

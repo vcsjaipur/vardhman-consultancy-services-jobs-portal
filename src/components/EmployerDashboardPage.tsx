@@ -50,6 +50,7 @@ import {
 } from '../utils/firestorePortal';
 import { toFriendlyPortalError } from '../utils/jobHelpers';
 import { submitCompanyRequirementToSharedPortal } from '../utils/sharedPortalFirestore';
+import { submitOpsPortalClientQuery } from '../lib/opsPortalBridge';
 import { PORTAL_BRAND_LOGO_SRC } from './Header';
 import { DashboardCardSkeleton } from './SkeletonLoaders';
 
@@ -430,6 +431,23 @@ export function EmployerDashboardPage({
         vacancyCount: openingsNum,
         jobDescription: description.trim(),
       });
+
+      await submitOpsPortalClientQuery({
+        companyName: candidate.companyName || candidate.name,
+        contactPerson: candidate.name,
+        mobile: cleanPhone,
+        email: cleanEmail,
+        location: location.trim(),
+        positionRequired: title.trim(),
+        openingsCount: openingsNum,
+        ctcBudget: salary,
+        message: [
+          designation.trim() ? `Designation: ${designation.trim()}` : '',
+          description.trim(),
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      }).catch(() => null);
 
       const sharedJobRecord: JobListing = {
         id: reqId,

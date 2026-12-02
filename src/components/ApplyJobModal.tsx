@@ -51,6 +51,7 @@ import {
   MAX_SHARED_RESUME_BASE64_CHARS,
   submitCandidateApplicationToSharedPortal,
 } from '../utils/sharedPortalFirestore';
+import { submitOpsPortalCandidateApplication } from '../lib/opsPortalBridge';
 
 const APPLY_MODAL_DRAFT_KEY = 'vcs_draft_apply_modal_v2';
 const MIN_COMPLETION_PERCENT = 85;
@@ -650,6 +651,26 @@ export function ApplyJobModal({
           resumeSummary: resumeSummary.trim() || undefined,
           applicantPhotoBase64: resolvedPhotoBase64 || undefined,
           applicationCompleteness: completionPercent,
+        }),
+        submitOpsPortalCandidateApplication({
+          jobId: job?.id || undefined,
+          mandateCode: job?.mandateCode || undefined,
+          appliedPosition: cleanPost,
+          candidateName: cleanName,
+          mobile: cleanPhone,
+          email: cleanEmail,
+          location: cleanCity,
+          qualification: candidate?.qualification || cleanQualExp,
+          experienceYears: candidate?.experience || cleanQualExp,
+          currentCompany: candidate?.currentCompany || undefined,
+          currentCtc: candidate?.currentCtc || undefined,
+          expectedCtc: candidate?.expectedSalary || undefined,
+          noticePeriod: candidate?.noticePeriod || undefined,
+          skills: candidate?.keySkills?.join(', ') || undefined,
+          message:
+            [resumeSummary.trim(), finalResumeFileName ? `Resume PDF: ${finalResumeFileName}` : '']
+              .filter(Boolean)
+              .join(' | ') || undefined,
         }),
       ]);
 
