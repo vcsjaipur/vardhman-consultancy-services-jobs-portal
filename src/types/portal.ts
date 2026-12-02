@@ -56,8 +56,10 @@ export type PortalPageView =
   | 'build-resume'
   | 'interview-tips'
   | 'job-seeker-terms'
+  | 'privacy-policy'
   | 'congratulations'
-  | 'vcs-insights';
+  | 'vcs-insights'
+  | 'refer-and-earn';
 
 export interface CongratulationsContext {
   type: 'register' | 'apply';
@@ -269,7 +271,8 @@ export interface EmailDispatchSummary {
     | 'auto-apply-digest'
     | 'interview-reminder'
     | 'skill-test-report'
-    | 'auth-otp';
+    | 'auth-otp'
+    | 'candidate-referral';
   from: string;
   replyTo?: string | null;
   to: string;
@@ -445,5 +448,49 @@ export interface AdminErrorNotification extends FirestoreSubscriptionError {
   resolvedAt?: string;
   dismissed: boolean;
 }
+
+export type CandidateReferralDomain =
+  | 'Healthcare Pharma'
+  | 'Hospitals'
+  | 'Doctor'
+  | 'Nursing'
+  | 'Corporate';
+
+export type CandidateReferralStatus =
+  | 'Submitted'
+  | 'Contacted'
+  | 'Interviewing'
+  | 'Joined'
+  | 'Reward Paid'
+  | 'Not Eligible';
+
+export interface CandidateReferral {
+  id: string;
+  referralCode: string;
+  referrerUid?: string;
+  referrerName: string;
+  referrerPhone: string;
+  referrerEmail?: string;
+  referrerUpiOrPayout?: string;
+  candidateName: string;
+  candidatePhone: string;
+  candidateEmail?: string;
+  candidateCity: string;
+  domain: CandidateReferralDomain;
+  roleOrQualification: string;
+  experience: string;
+  targetJobId?: string;
+  targetJobTitle?: string;
+  notes?: string;
+  resumeFileName?: string;
+  resumeBase64?: string;
+  rewardAmount: number;
+  termsAccepted: boolean;
+  status: CandidateReferralStatus;
+  adminNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 
 

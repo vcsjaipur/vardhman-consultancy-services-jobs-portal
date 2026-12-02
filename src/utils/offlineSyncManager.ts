@@ -16,6 +16,7 @@ export const OFFLINE_CACHE_KEYS = {
   adminApplications: 'vcs_cache_admin_apps_v1',
   companyRequirements: 'vcs_cache_company_reqs_v1',
   candidateApplications: 'vcs_cache_candidate_apps_v1',
+  adminReferrals: 'vcs_cache_admin_referrals_v1',
 } as const;
 
 const API_OUTBOX_KEY = 'vcs_api_offline_outbox_v1';

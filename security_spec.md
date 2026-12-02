@@ -20,6 +20,10 @@
    - `/daily_visitors/{dateKey}` enforces `dateKey` pattern `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`, `count == 1` on `create`, `count == existing().count + 1` on `update`, `updatedAt == request.time`, and atomic `existsAfter`/`getAfter` pairing with a brand-new `/daily_visitor_hits/{hitId}` document.
    - `/site_stats/visitors` stores the cumulative website visitor counter (`count == existing().count + 1` on `update`, never resets across days) plus `todayCount` for the active IST date, paired atomically with a brand-new `/daily_visitor_hits/{hitId}` document.
    - `/daily_visitor_hits/{hitId}` enforces deterministic `hitId == date + '_' + visitorId`, `createdAt == request.time`, atomic `existsAfter`/`getAfter` pairing with `/site_stats/visitors` or `/daily_visitors/{dateKey}`, `allow list: if false`, and `allow update, delete: if false`.
+7. **Candidate Referral Integrity & PII Isolation**:
+   - `/candidate_referrals/{referralId}` contains referrer & referred candidate PII and is readable (`get`/`list`) ONLY by Admin (`isAdmin()`) or the signed-in referrer (`resource.data.referrerUid == request.auth.uid`).
+   - On `create`, enforces `status == 'Submitted'`, `rewardAmount == 500`, `termsAccepted == true`, `createdAt == request.time`, `updatedAt == request.time`, and if `referrerUid` is present, requires `isVerifiedUser() && incoming().referrerUid == request.auth.uid`.
+   - Only `isAdmin()` can `update` (`status`, `adminNotes`, `updatedAt`) or `delete`.
 
 ## 2. "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated Job Creation**: Write to `/jobs/job_1` with `request.auth == null`.
@@ -37,3 +41,5 @@
 13. **Resume Godam Submission Without Terms Acceptance**: Candidate creates `/resume_godam/rg_1` with `termsAccepted: false`.
 14. **Daily Visitor Counter Inflation**: Unauthenticated client updates `/daily_visitors/2026-11-25` jumping `count` by `+500` or without an atomic `/daily_visitor_hits/{hitId}` write.
 15. **Cumulative Site Stats Counter Reset/Inflation**: Unauthenticated client updates `/site_stats/visitors` resetting `count` to `1` or inflating `count` without an atomic `/daily_visitor_hits/{hitId}` write.
+16. **Candidate Referral Reward & Status Forgery**: User creates `/candidate_referrals/ref_1` with `rewardAmount: 50000` or `status: 'Reward Paid'` or without `termsAccepted: true`.
+17. **Candidate Referral PII Scrape**: Non-admin user attempts to `get` or `list` another user's `/candidate_referrals/{referralId}`.

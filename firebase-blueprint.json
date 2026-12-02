@@ -686,6 +686,166 @@
         }
       },
       "required": ["id", "count", "todayDate", "todayCount", "lastHitId", "updatedAt"]
+    },
+    "CandidateReferral": {
+      "title": "CandidateReferral",
+      "description": "Candidate Referral Program submission for Rs. 500 placement reward.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique referral document ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referralCode": {
+          "type": "string",
+          "description": "Human-readable referral tracking code",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referrerUid": {
+          "type": "string",
+          "description": "Optional Firebase Auth UID if submitted while signed in",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referrerName": {
+          "type": "string",
+          "description": "Full name of the person submitting the referral",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "referrerPhone": {
+          "type": "string",
+          "description": "10-digit mobile number of the referrer",
+          "minLength": 10,
+          "maxLength": 20
+        },
+        "referrerEmail": {
+          "type": "string",
+          "description": "Optional email of the referrer",
+          "maxLength": 160
+        },
+        "referrerUpiOrPayout": {
+          "type": "string",
+          "description": "Optional UPI ID or payout preference for Rs. 500 reward",
+          "maxLength": 120
+        },
+        "candidateName": {
+          "type": "string",
+          "description": "Full name of the referred candidate",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "candidatePhone": {
+          "type": "string",
+          "description": "10-digit mobile number of the referred candidate",
+          "minLength": 10,
+          "maxLength": 20
+        },
+        "candidateEmail": {
+          "type": "string",
+          "description": "Optional email of the referred candidate",
+          "maxLength": 160
+        },
+        "candidateCity": {
+          "type": "string",
+          "description": "Current city or preferred location of the referred candidate",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "domain": {
+          "type": "string",
+          "description": "Target professional vertical",
+          "enum": ["Healthcare Pharma", "Hospitals", "Doctor", "Nursing", "Corporate"]
+        },
+        "roleOrQualification": {
+          "type": "string",
+          "description": "Candidate role, specialty, or qualification",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "experience": {
+          "type": "string",
+          "description": "Candidate total experience range",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "targetJobId": {
+          "type": "string",
+          "description": "Optional specific job ID or general_referral",
+          "maxLength": 128
+        },
+        "targetJobTitle": {
+          "type": "string",
+          "description": "Optional specific job title",
+          "maxLength": 180
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional referrer notes",
+          "maxLength": 1000
+        },
+        "resumeFileName": {
+          "type": "string",
+          "description": "Optional PDF resume filename",
+          "maxLength": 240
+        },
+        "resumeBase64": {
+          "type": "string",
+          "description": "Optional base64-encoded PDF resume data",
+          "maxLength": 800000
+        },
+        "rewardAmount": {
+          "type": "number",
+          "description": "Referral reward in INR (500)"
+        },
+        "termsAccepted": {
+          "type": "boolean",
+          "description": "Confirmation that referrer accepted referral terms and candidate consent"
+        },
+        "status": {
+          "type": "string",
+          "description": "Referral verification and payout status",
+          "enum": ["Submitted", "Contacted", "Interviewing", "Joined", "Reward Paid", "Not Eligible"]
+        },
+        "adminNotes": {
+          "type": "string",
+          "description": "Admin review or payout reference notes",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of referral submission"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest referral status update"
+        }
+      },
+      "required": [
+        "id",
+        "referralCode",
+        "referrerName",
+        "referrerPhone",
+        "candidateName",
+        "candidatePhone",
+        "candidateCity",
+        "domain",
+        "roleOrQualification",
+        "experience",
+        "rewardAmount",
+        "termsAccepted",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -724,6 +884,10 @@
     "/site_stats/{statId}": {
       "schema": { "$ref": "#/entities/SiteVisitorStats" },
       "description": "Cumulative running website visitor counter paired atomically with daily_visitor_hits."
+    },
+    "/candidate_referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/CandidateReferral" },
+      "description": "Candidate Referral Program submissions readable only by Admin or the submitting referrer."
     }
   }
 }

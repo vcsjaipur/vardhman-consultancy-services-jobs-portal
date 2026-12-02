@@ -399,6 +399,99 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCandidateReferral(data, referralId) {
+      return data.keys().hasAll([
+          'id',
+          'referralCode',
+          'referrerName',
+          'referrerPhone',
+          'candidateName',
+          'candidatePhone',
+          'candidateCity',
+          'domain',
+          'roleOrQualification',
+          'experience',
+          'rewardAmount',
+          'termsAccepted',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'referralCode',
+          'referrerUid',
+          'referrerName',
+          'referrerPhone',
+          'referrerEmail',
+          'referrerUpiOrPayout',
+          'candidateName',
+          'candidatePhone',
+          'candidateEmail',
+          'candidateCity',
+          'domain',
+          'roleOrQualification',
+          'experience',
+          'targetJobId',
+          'targetJobTitle',
+          'notes',
+          'resumeFileName',
+          'resumeBase64',
+          'rewardAmount',
+          'termsAccepted',
+          'status',
+          'adminNotes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == referralId &&
+        data.referralCode is string &&
+        data.referralCode.size() >= 4 &&
+        data.referralCode.size() <= 32 &&
+        data.referralCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (!('referrerUid' in data) || isValidId(data.referrerUid)) &&
+        data.referrerName is string &&
+        data.referrerName.size() >= 1 &&
+        data.referrerName.size() <= 120 &&
+        data.referrerPhone is string &&
+        data.referrerPhone.size() >= 10 &&
+        data.referrerPhone.size() <= 20 &&
+        (!('referrerEmail' in data) || (data.referrerEmail is string && data.referrerEmail.size() <= 160)) &&
+        (!('referrerUpiOrPayout' in data) || (data.referrerUpiOrPayout is string && data.referrerUpiOrPayout.size() <= 120)) &&
+        data.candidateName is string &&
+        data.candidateName.size() >= 1 &&
+        data.candidateName.size() <= 120 &&
+        data.candidatePhone is string &&
+        data.candidatePhone.size() >= 10 &&
+        data.candidatePhone.size() <= 20 &&
+        (!('candidateEmail' in data) || (data.candidateEmail is string && data.candidateEmail.size() <= 160)) &&
+        data.candidateCity is string &&
+        data.candidateCity.size() >= 1 &&
+        data.candidateCity.size() <= 140 &&
+        data.domain is string &&
+        data.domain in ['Healthcare Pharma', 'Hospitals', 'Doctor', 'Nursing', 'Corporate'] &&
+        data.roleOrQualification is string &&
+        data.roleOrQualification.size() >= 1 &&
+        data.roleOrQualification.size() <= 180 &&
+        data.experience is string &&
+        data.experience.size() >= 1 &&
+        data.experience.size() <= 80 &&
+        (!('targetJobId' in data) || (data.targetJobId is string && data.targetJobId.size() <= 128)) &&
+        (!('targetJobTitle' in data) || (data.targetJobTitle is string && data.targetJobTitle.size() <= 180)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('resumeFileName' in data) || (data.resumeFileName is string && data.resumeFileName.size() <= 240)) &&
+        (!('resumeBase64' in data) || (data.resumeBase64 is string && data.resumeBase64.size() <= 800000)) &&
+        data.rewardAmount is int &&
+        data.rewardAmount == 500 &&
+        data.termsAccepted == true &&
+        data.status is string &&
+        data.status in ['Submitted', 'Contacted', 'Interviewing', 'Joined', 'Reward Paid', 'Not Eligible'] &&
+        (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 1. Admins registry
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
@@ -689,6 +782,40 @@ service cloud.firestore {
         getAfter(/databases/$(database)/documents/daily_visitor_hits/$(incoming().lastHitId)).data.date == incoming().todayDate;
 
       allow delete: if false;
+    }
+
+    // 12. Candidate Referral Program (/candidate_referrals/{referralId}) — PII Protected
+    match /candidate_referrals/{referralId} {
+      allow get: if isValidId(referralId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().referrerUid == request.auth.uid)
+      );
+
+      allow list: if isAdmin() ||
+        (isSignedIn() && existing().referrerUid == request.auth.uid);
+
+      allow create: if isValidId(referralId) &&
+        isValidCandidateReferral(incoming(), referralId) &&
+        incoming().status == 'Submitted' &&
+        incoming().rewardAmount == 500 &&
+        incoming().termsAccepted == true &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          !('referrerUid' in incoming()) ||
+          (isVerifiedUser() && incoming().referrerUid == request.auth.uid)
+        );
+
+      allow update: if isAdmin() &&
+        isValidId(referralId) &&
+        isValidCandidateReferral(incoming(), referralId) &&
+        incoming().id == existing().id &&
+        incoming().referralCode == existing().referralCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(referralId);
     }
   }
 }

@@ -72,6 +72,12 @@ const PAGE_SEO_MAP: Record<PortalPageView, SeoPageConfig> = {
       'Read JobsNia.com and Vardhman Consultancy Services transparent terms ensuring 100% free recruitment services for job seekers.',
     path: '/job-seeker-terms',
   },
+  'privacy-policy': {
+    title: 'Privacy Policy & OAuth Data Notice | JobsNia.com — Vardhman Consultancy Services',
+    description:
+      'Read how JobsNia.com (Vardhman Consultancy Services) protects candidate resumes, employer mandates, Google OAuth sign-in data, and passwordless email sign-in details.',
+    path: '/privacy-policy',
+  },
   login: {
     title: 'Candidate & Employer Login | JobsNia.com',
     description: 'Sign in to your JobsNia.com account to manage job applications, resumes, and employer mandates.',
@@ -106,6 +112,12 @@ const PAGE_SEO_MAP: Record<PortalPageView, SeoPageConfig> = {
     description: 'Your submission on JobsNia.com was received by Vardhman Consultancy Services.',
     path: '/',
     noindex: true,
+  },
+  'refer-and-earn': {
+    title: 'Refer & Earn Rs. 500 | Candidate Referral Program — JobsNia.com',
+    description:
+      'Refer qualified Healthcare Pharma, Hospitals, Doctor, Nursing, or Corporate professionals to Vardhman Consultancy Services on JobsNia.com and earn Rs. 500 upon their successful placement.',
+    path: '/refer-and-earn',
   },
 };
 
