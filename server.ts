@@ -7,6 +7,18 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import nodemailer from 'nodemailer';
 import { GoogleGenAI, Type } from '@google/genai';
+import type { JobListing, PortalPageView } from './src/types/portal.ts';
+import {
+  BRAND_NAME,
+  buildBaseJobSlug,
+  buildJobCanonicalUrl,
+  buildJobPostingSchema,
+  findJobBySlugOrId,
+  getJobSlug,
+  PAGE_SEO_MAP,
+  SEO_ROBOTS_CONTENT,
+  SITE_ORIGIN,
+} from './src/utils/jobSeo.ts';
 
 dotenv.config();
 
@@ -3872,7 +3884,7 @@ async function startServer() {
           `${idx + 1}. ${job.title}`,
           `   Location: ${job.location} | Experience: ${job.experience} | Package: ${job.salary}`,
           job.skills.length > 0 ? `   Key Skills: ${job.skills.slice(0, 5).join(', ')}` : '',
-          `   Apply on Portal: #job/${job.id}`,
+          `   Apply on Portal: https://www.jobsnia.com/jobs/${encodeURIComponent(buildBaseJobSlug({ title: job.title, location: job.location }))}`,
         ]
           .filter(Boolean)
           .join('\n')
@@ -3958,7 +3970,7 @@ async function startServer() {
           `Salary / CTC: ${job.salary}`,
           job.skills.length > 0 ? `Skills: ${job.skills.slice(0, 6).join(', ')}` : '',
           '',
-          `View & Apply directly on JobsNia.com: #job/${job.id}`,
+          `View & Apply directly on Jobsnia.com: https://www.jobsnia.com/jobs/${encodeURIComponent(buildBaseJobSlug({ title: job.title, location: job.location }))}`,
           '',
           'Regards,',
           'JobsNia.com — Vardhman Consultancy Services (Est. 2012)',
@@ -6088,25 +6100,516 @@ async function startServer() {
   });
 
   // =========================================================================
-  // SEO: ROBOTS.TXT & DYNAMIC SITEMAP.XML (WWW.JOBSNIA.COM)
+  // SEO: ROBOTS.TXT, DYNAMIC SITEMAP.XML & SSR JOBPOSTING / META INJECTION
   // =========================================================================
+  interface FirestoreValue {
+    stringValue?: string;
+    integerValue?: string;
+    doubleValue?: number;
+    booleanValue?: boolean;
+    timestampValue?: string;
+    arrayValue?: { values?: FirestoreValue[] };
+  }
+
+  function decodeFsString(val?: FirestoreValue): string {
+    if (!val) return '';
+    if (typeof val.stringValue === 'string') return val.stringValue;
+    if (typeof val.timestampValue === 'string') return val.timestampValue;
+    if (typeof val.integerValue === 'string') return val.integerValue;
+    if (typeof val.doubleValue === 'number') return String(val.doubleValue);
+    return '';
+  }
+
+  function decodeFsNumber(val?: FirestoreValue, fallback = 1): number {
+    if (!val) return fallback;
+    if (typeof val.integerValue === 'string') {
+      const n = Number(val.integerValue);
+      return Number.isFinite(n) ? n : fallback;
+    }
+    if (typeof val.doubleValue === 'number' && Number.isFinite(val.doubleValue)) {
+      return val.doubleValue;
+    }
+    return fallback;
+  }
+
+  function decodeFsSkills(val?: FirestoreValue): string[] {
+    if (val?.arrayValue?.values && Array.isArray(val.arrayValue.values)) {
+      const items = val.arrayValue.values.map((v) => decodeFsString(v).trim()).filter(Boolean);
+      return items.length > 0 ? items : ['Relevant Experience'];
+    }
+    const raw = decodeFsString(val);
+    if (raw) {
+      const items = raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (items.length > 0) return items;
+    }
+    return ['Relevant Experience'];
+  }
+
+  async function queryFirestoreCollectionRest(params: {
+    projectId: string;
+    databaseId: string;
+    apiKey: string;
+    collectionId: string;
+    whereFilter?: Record<string, unknown>;
+  }): Promise<Array<{ id: string; fields: Record<string, FirestoreValue> }>> {
+    const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(params.projectId)}/databases/${encodeURIComponent(params.databaseId)}/documents:runQuery?key=${encodeURIComponent(params.apiKey)}`;
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: params.collectionId }],
+          ...(params.whereFilter ? { where: params.whereFilter } : {}),
+          limit: 1000,
+        },
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as Array<{
+      document?: { name?: string; fields?: Record<string, FirestoreValue> };
+    }>;
+    if (!Array.isArray(data)) return [];
+    const results: Array<{ id: string; fields: Record<string, FirestoreValue> }> = [];
+    for (const row of data) {
+      const docName = row?.document?.name || '';
+      const docId = docName.split('/').pop() || '';
+      if (!docId || !row?.document?.fields) continue;
+      results.push({ id: docId, fields: row.document.fields });
+    }
+    return results;
+  }
+
+  let seoJobsCache: { jobs: JobListing[]; fetchedAt: number } = {
+    jobs: [],
+    fetchedAt: 0,
+  };
+  const SEO_JOBS_CACHE_TTL_MS = 60_000;
+
+  async function fetchAllLiveApprovedJobsForSeo(): Promise<JobListing[]> {
+    const now = Date.now();
+    if (seoJobsCache.jobs.length > 0 && now - seoJobsCache.fetchedAt < SEO_JOBS_CACHE_TTL_MS) {
+      return seoJobsCache.jobs;
+    }
+
+    const cfgPath = path.join(__dirname, 'firebase-applet-config.json');
+    const primaryCfg = fs.existsSync(cfgPath)
+      ? (JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+          projectId?: string;
+          apiKey?: string;
+          firestoreDatabaseId?: string;
+        })
+      : {};
+
+    const apiKey = primaryCfg.apiKey || '';
+    const projectId = primaryCfg.projectId || 'gen-lang-client-0995205990';
+    const primaryDbId =
+      primaryCfg.firestoreDatabaseId ||
+      'ai-studio-vardhmanconsulta-b1f87cd1-91ba-4523-a449-60ea94978113';
+
+    const sharedJobsPromise = apiKey
+      ? queryFirestoreCollectionRest({
+          projectId,
+          databaseId: 'ai-studio-remixremixvardhm-67eea69c-5947-4aa9-960a-36c84f86e3c5',
+          apiKey,
+          collectionId: 'jobs',
+          whereFilter: {
+            fieldFilter: {
+              field: { fieldPath: 'status' },
+              op: 'IN',
+              value: {
+                arrayValue: {
+                  values: [{ stringValue: 'active' }, { stringValue: 'Active' }],
+                },
+              },
+            },
+          },
+        }).catch(() => [])
+      : Promise.resolve([]);
+
+    const primaryJobsPromise = apiKey
+      ? queryFirestoreCollectionRest({
+          projectId,
+          databaseId: primaryDbId,
+          apiKey,
+          collectionId: 'public_jobs',
+          whereFilter: {
+            fieldFilter: {
+              field: { fieldPath: 'status' },
+              op: 'EQUAL',
+              value: { stringValue: 'Approved' },
+            },
+          },
+        }).catch(() => [])
+      : Promise.resolve([]);
+
+    const opsJobsPromise = apiKey
+      ? queryFirestoreCollectionRest({
+          projectId,
+          databaseId: 'ai-studio-4c14a740-576a-4f7b-a347-eaa56d111480',
+          apiKey,
+          collectionId: 'publishedJobs',
+          whereFilter: {
+            fieldFilter: {
+              field: { fieldPath: 'isActive' },
+              op: 'EQUAL',
+              value: { booleanValue: true },
+            },
+          },
+        }).catch(() => [])
+      : Promise.resolve([]);
+
+    const [sharedDocs, primaryDocs, opsDocs] = await Promise.all([
+      sharedJobsPromise,
+      primaryJobsPromise,
+      opsJobsPromise,
+    ]);
+
+    const jobMap = new Map<string, JobListing>();
+
+    for (const doc of sharedDocs) {
+      const f = doc.fields;
+      const id = decodeFsString(f.id) || doc.id;
+      const title =
+        decodeFsString(f.jobTitle) ||
+        decodeFsString(f.title) ||
+        decodeFsString(f.designation) ||
+        decodeFsString(f.role) ||
+        'Job Opening';
+      const createdAt = decodeFsString(f.createdAt) || new Date().toISOString();
+      const postedAt = decodeFsString(f.postedAt) || createdAt.slice(0, 10);
+      jobMap.set(id, {
+        id,
+        title,
+        jobTitle: title,
+        designation: decodeFsString(f.designation) || title,
+        company: CONFIDENTIAL_COMPANY_LABEL,
+        companyMasked: decodeFsString(f.companyMasked) || CONFIDENTIAL_COMPANY_LABEL,
+        location: decodeFsString(f.location) || decodeFsString(f.city) || 'Pan India',
+        experience: decodeFsString(f.experience) || decodeFsString(f.exp) || 'As per JD',
+        salary:
+          decodeFsString(f.salary) ||
+          decodeFsString(f.ctc) ||
+          decodeFsString(f.package) ||
+          'Negotiable',
+        jobType: decodeFsString(f.jobType) || 'Full-Time',
+        skills: decodeFsSkills(f.skills),
+        description:
+          decodeFsString(f.jobDescription) ||
+          decodeFsString(f.description) ||
+          decodeFsString(f.jd),
+        qualification: decodeFsString(f.qualification) || decodeFsString(f.education),
+        openings: Math.max(1, decodeFsNumber(f.openingsCount ?? f.openings, 1)),
+        lastDateToApply:
+          decodeFsString(f.lastDate) ||
+          decodeFsString(f.lastDateToApply) ||
+          'Open Until Filled',
+        postedAt,
+        createdAt,
+        status: 'Approved',
+      });
+    }
+
+    for (const doc of primaryDocs) {
+      const f = doc.fields;
+      const id = decodeFsString(f.id) || doc.id;
+      if (jobMap.has(id)) continue;
+      const title =
+        decodeFsString(f.title) ||
+        decodeFsString(f.jobTitle) ||
+        decodeFsString(f.role) ||
+        'Job Opening';
+      const createdAt = decodeFsString(f.createdAt) || new Date().toISOString();
+      const postedAt = decodeFsString(f.postedAt) || createdAt.slice(0, 10);
+      jobMap.set(id, {
+        id,
+        title,
+        designation: decodeFsString(f.designation) || title,
+        company: CONFIDENTIAL_COMPANY_LABEL,
+        companyMasked: decodeFsString(f.companyMasked) || CONFIDENTIAL_COMPANY_LABEL,
+        location: decodeFsString(f.location) || decodeFsString(f.city) || 'Pan India',
+        experience: decodeFsString(f.experience) || decodeFsString(f.exp) || 'As per JD',
+        salary:
+          decodeFsString(f.salary) ||
+          decodeFsString(f.ctc) ||
+          decodeFsString(f.package) ||
+          'Negotiable',
+        jobType: decodeFsString(f.jobType) || 'Full-Time',
+        skills: decodeFsSkills(f.skills),
+        description:
+          decodeFsString(f.description) ||
+          decodeFsString(f.jd) ||
+          decodeFsString(f.jobDescription),
+        qualification: decodeFsString(f.qualification) || decodeFsString(f.education),
+        openings: Math.max(1, decodeFsNumber(f.openings, 1)),
+        lastDateToApply: decodeFsString(f.lastDateToApply) || 'Open Until Filled',
+        postedAt,
+        createdAt,
+        status: 'Approved',
+      });
+    }
+
+    for (const doc of opsDocs) {
+      const f = doc.fields;
+      const id = decodeFsString(f.id) || decodeFsString(f.mandateId) || doc.id;
+      if (!id || jobMap.has(id)) continue;
+      const title = decodeFsString(f.position) || 'Job Opening';
+      const publishedDate = decodeFsString(f.publishedDate);
+      const parsedMs = publishedDate ? Date.parse(publishedDate) : NaN;
+      const createdAt = !Number.isNaN(parsedMs)
+        ? new Date(parsedMs).toISOString()
+        : new Date().toISOString();
+      const postedAt = publishedDate || createdAt.slice(0, 10);
+      jobMap.set(id, {
+        id,
+        title,
+        jobTitle: title,
+        designation: title,
+        company: CONFIDENTIAL_COMPANY_LABEL,
+        companyMasked: CONFIDENTIAL_COMPANY_LABEL,
+        location: decodeFsString(f.location) || 'Pan India',
+        experience: decodeFsString(f.experienceRequired) || 'As per JD',
+        salary: decodeFsString(f.ctcBudget) || 'Negotiable',
+        jobType: 'Full-Time',
+        skills: title ? [title] : ['Relevant Experience'],
+        description: decodeFsString(f.jdSummary),
+        qualification: '',
+        openings: Math.max(1, decodeFsNumber(f.openingsCount, 1)),
+        lastDateToApply: 'Open Until Filled',
+        postedAt,
+        createdAt,
+        status: 'Approved',
+      });
+    }
+
+    const db = readDb();
+    for (const localJob of db.jobs || []) {
+      if (!localJob || localJob.status !== 'Approved' || !localJob.id) continue;
+      if (jobMap.has(localJob.id)) continue;
+      jobMap.set(localJob.id, {
+        ...localJob,
+        company: CONFIDENTIAL_COMPANY_LABEL,
+        companyMasked: localJob.companyMasked || CONFIDENTIAL_COMPANY_LABEL,
+      });
+    }
+
+    const merged = Array.from(jobMap.values()).sort((a, b) => {
+      const aMs = Date.parse(a.createdAt || a.postedAt || '') || 0;
+      const bMs = Date.parse(b.createdAt || b.postedAt || '') || 0;
+      return bMs - aMs;
+    });
+
+    if (merged.length > 0 || seoJobsCache.jobs.length === 0) {
+      seoJobsCache = { jobs: merged, fetchedAt: now };
+      return merged;
+    }
+
+    return seoJobsCache.jobs;
+  }
+
+  function escapeHtmlAttr(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function safeJsonForHtmlScript(data: unknown): string {
+    return JSON.stringify(data).replace(/</g, '\\u003c');
+  }
+
+  function resolveSeoPageForPath(reqPath: string): {
+    page: PortalPageView;
+    jobSlugOrId: string | null;
+  } {
+    const clean = reqPath.replace(/^\/+|\/+$/g, '').toLowerCase();
+    if (!clean) return { page: 'home', jobSlugOrId: null };
+    if (clean === 'search-jobs' || clean === 'jobs') {
+      return { page: 'search-jobs', jobSlugOrId: null };
+    }
+    if (clean.startsWith('jobs/')) {
+      const rawSlug = reqPath.replace(/^\/+/, '').slice('jobs/'.length).replace(/\/+$/, '');
+      return { page: 'job-details', jobSlugOrId: rawSlug || null };
+    }
+    if (clean.startsWith('job/')) {
+      const rawId = reqPath.replace(/^\/+/, '').slice('job/'.length).replace(/\/+$/, '');
+      return { page: 'job-details', jobSlugOrId: rawId || null };
+    }
+    if (clean === 'about-us' || clean === 'about') {
+      return { page: 'about-us', jobSlugOrId: null };
+    }
+    if (clean === 'build-resume') {
+      return { page: 'build-resume', jobSlugOrId: null };
+    }
+    if (clean === 'interview-tips') {
+      return { page: 'interview-tips', jobSlugOrId: null };
+    }
+    if (clean === 'vcs-insights') {
+      return { page: 'vcs-insights', jobSlugOrId: null };
+    }
+    if (clean === 'post-job') {
+      return { page: 'post-job', jobSlugOrId: null };
+    }
+    if (clean === 'contact-us' || clean === 'contact') {
+      return { page: 'contact-us', jobSlugOrId: null };
+    }
+    if (clean === 'job-seeker-terms') {
+      return { page: 'job-seeker-terms', jobSlugOrId: null };
+    }
+    if (clean === 'privacy-policy') {
+      return { page: 'privacy-policy', jobSlugOrId: null };
+    }
+    if (
+      clean === 'refer-and-earn' ||
+      clean === 'refer' ||
+      clean === 'referral' ||
+      clean === 'referrals' ||
+      clean.startsWith('ref/')
+    ) {
+      return { page: 'refer-and-earn', jobSlugOrId: null };
+    }
+    if (
+      clean === 'register' ||
+      clean === 'employer-register' ||
+      clean === 'vcs-admin-register-2026'
+    ) {
+      return { page: 'register', jobSlugOrId: null };
+    }
+    if (
+      clean === 'login' ||
+      clean === 'employer-login' ||
+      clean === 'vcs-admin-only-2026'
+    ) {
+      return { page: 'login', jobSlugOrId: null };
+    }
+    if (clean === 'dashboard') {
+      return { page: 'dashboard', jobSlugOrId: null };
+    }
+    if (clean === 'employer-dashboard') {
+      return { page: 'employer-dashboard', jobSlugOrId: null };
+    }
+    if (clean === 'admin-dashboard' || clean === 'admin') {
+      return { page: 'admin-dashboard', jobSlugOrId: null };
+    }
+    if (clean === 'congratulations') {
+      return { page: 'congratulations', jobSlugOrId: null };
+    }
+    return { page: 'home', jobSlugOrId: null };
+  }
+
+  function injectSeoIntoHtml(
+    html: string,
+    reqPath: string,
+    allJobs: JobListing[]
+  ): string {
+    const { page, jobSlugOrId } = resolveSeoPageForPath(reqPath);
+    const baseCfg = PAGE_SEO_MAP[page] || PAGE_SEO_MAP.home;
+
+    let title = baseCfg.title;
+    let description = baseCfg.description;
+    let canonicalUrl = `${SITE_ORIGIN}${baseCfg.path}`;
+    let jobSchemaScript = '';
+
+    if (page === 'job-details' && jobSlugOrId) {
+      const matchedJob = findJobBySlugOrId(allJobs, jobSlugOrId);
+      if (matchedJob) {
+        title = `${matchedJob.title} Job in ${matchedJob.location || 'India'} | Jobsnia.com`;
+        description = `Apply free for ${matchedJob.title} (${matchedJob.experience || 'Open Experience'}, ${matchedJob.salary || 'Competitive Salary'}) in ${matchedJob.location || 'India'} on Jobsnia.com — Vardhman Consultancy Services.`;
+        canonicalUrl = buildJobCanonicalUrl(matchedJob, allJobs);
+        const schema = buildJobPostingSchema(matchedJob, allJobs);
+        jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(schema)}</script>`;
+      }
+    }
+
+    const safeTitle = escapeHtmlAttr(title);
+    const safeDesc = escapeHtmlAttr(description);
+    const safeCanonical = escapeHtmlAttr(canonicalUrl);
+    const safeBrand = escapeHtmlAttr(BRAND_NAME);
+
+    let out = html;
+    out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+    out = out.replace(
+      /<meta\s+name="description"[\s\S]*?\/>/i,
+      `<meta name="description" content="${safeDesc}" />`
+    );
+    out = out.replace(
+      /<meta\s+name="robots"[\s\S]*?\/>/i,
+      `<meta name="robots" content="${SEO_ROBOTS_CONTENT}" />`
+    );
+    out = out.replace(
+      /<link\s+rel="canonical"[\s\S]*?\/>/i,
+      `<link rel="canonical" href="${safeCanonical}" />`
+    );
+    out = out.replace(
+      /<meta\s+property="og:title"[\s\S]*?\/>/i,
+      `<meta property="og:title" content="${safeTitle}" />`
+    );
+    out = out.replace(
+      /<meta\s+property="og:description"[\s\S]*?\/>/i,
+      `<meta property="og:description" content="${safeDesc}" />`
+    );
+    out = out.replace(
+      /<meta\s+property="og:url"[\s\S]*?\/>/i,
+      `<meta property="og:url" content="${safeCanonical}" />`
+    );
+    out = out.replace(
+      /<meta\s+property="og:site_name"[\s\S]*?\/>/i,
+      `<meta property="og:site_name" content="${safeBrand}" />`
+    );
+    out = out.replace(
+      /<meta\s+name="twitter:title"[\s\S]*?\/>/i,
+      `<meta name="twitter:title" content="${safeTitle}" />`
+    );
+    out = out.replace(
+      /<meta\s+name="twitter:description"[\s\S]*?\/>/i,
+      `<meta name="twitter:description" content="${safeDesc}" />`
+    );
+
+    if (jobSchemaScript) {
+      out = out.replace(/<\/head>/i, `${jobSchemaScript}\n  </head>`);
+    }
+
+    return out;
+  }
+
+  function shouldHandleAsHtmlRoute(req: Request): boolean {
+    if (req.method !== 'GET') return false;
+    const reqPath = req.path || '/';
+    if (
+      reqPath.startsWith('/api/') ||
+      reqPath.startsWith('/src/') ||
+      reqPath.startsWith('/@') ||
+      reqPath.startsWith('/node_modules/') ||
+      reqPath.startsWith('/assets/') ||
+      reqPath.startsWith('/dev-dist/') ||
+      reqPath.startsWith('/__/')
+    ) {
+      return false;
+    }
+    if (/\.[a-z0-9]+$/i.test(reqPath) && !reqPath.endsWith('.html')) {
+      return false;
+    }
+    const accept = String(req.headers.accept || '');
+    return accept.includes('text/html') || accept === '*/*' || accept === '';
+  }
+
   app.get('/robots.txt', (_req: Request, res: Response) => {
     res.type('text/plain').send(
       [
         'User-agent: *',
         'Allow: /',
-        'Disallow: /admin-dashboard',
-        'Disallow: /dashboard',
-        'Disallow: /employer-dashboard',
-        'Disallow: /api/',
         '',
         'Sitemap: https://www.jobsnia.com/sitemap.xml',
       ].join('\n')
     );
   });
 
-  app.get('/sitemap.xml', (_req: Request, res: Response) => {
-    const baseOrigin = 'https://www.jobsnia.com';
+  app.get('/sitemap.xml', async (_req: Request, res: Response) => {
+    const baseOrigin = SITE_ORIGIN;
     const staticPages = [
       { path: '/', changefreq: 'daily', priority: '1.0' },
       { path: '/search-jobs', changefreq: 'hourly', priority: '0.95' },
@@ -6115,14 +6618,15 @@ async function startServer() {
       { path: '/interview-tips', changefreq: 'weekly', priority: '0.8' },
       { path: '/vcs-insights', changefreq: 'daily', priority: '0.85' },
       { path: '/post-job', changefreq: 'monthly', priority: '0.8' },
+      { path: '/refer-and-earn', changefreq: 'weekly', priority: '0.8' },
       { path: '/contact-us', changefreq: 'monthly', priority: '0.75' },
       { path: '/job-seeker-terms', changefreq: 'yearly', priority: '0.5' },
+      { path: '/privacy-policy', changefreq: 'yearly', priority: '0.6' },
+      { path: '/register', changefreq: 'monthly', priority: '0.7' },
+      { path: '/login', changefreq: 'monthly', priority: '0.6' },
     ];
 
-    const db = readDb();
-    const approvedJobs = (db.jobs || [])
-      .filter((job) => job && job.status === 'Approved' && job.id)
-      .slice(0, 500);
+    const approvedJobs = (await fetchAllLiveApprovedJobsForSeo()).slice(0, 49000);
 
     const escapeXml = (str: string) =>
       str
@@ -6138,10 +6642,12 @@ async function startServer() {
           `  <url>\n    <loc>${escapeXml(`${baseOrigin}${page.path}`)}</loc>\n    <changefreq>${page.changefreq}</changefreq>\n    <priority>${page.priority}</priority>\n  </url>`
       ),
       ...approvedJobs.map((job) => {
-        const lastmodDate = job.createdAt && !Number.isNaN(Date.parse(job.createdAt))
-          ? new Date(job.createdAt).toISOString().split('T')[0]
-          : new Date().toISOString().split('T')[0];
-        return `  <url>\n    <loc>${escapeXml(`${baseOrigin}/job/${encodeURIComponent(job.id)}`)}</loc>\n    <lastmod>${lastmodDate}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.9</priority>\n  </url>`;
+        const lastmodDate =
+          job.createdAt && !Number.isNaN(Date.parse(job.createdAt))
+            ? new Date(job.createdAt).toISOString().split('T')[0]
+            : new Date().toISOString().split('T')[0];
+        const slug = getJobSlug(job, approvedJobs);
+        return `  <url>\n    <loc>${escapeXml(`${baseOrigin}/jobs/${encodeURIComponent(slug)}`)}</loc>\n    <lastmod>${lastmodDate}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.9</priority>\n  </url>`;
       }),
     ];
 
@@ -6214,12 +6720,35 @@ async function startServer() {
         next();
       }
     });
+    app.use(async (req: Request, res: Response, next: NextFunction) => {
+      if (!shouldHandleAsHtmlRoute(req)) {
+        next();
+        return;
+      }
+      try {
+        const template = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const allJobs = await fetchAllLiveApprovedJobsForSeo().catch(() => []);
+        const html = injectSeoIntoHtml(transformed, req.path, allJobs);
+        res.status(200).set({ 'Content-Type': 'text/html' }).send(html);
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.join(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', async (req: Request, res: Response) => {
+      const indexPath = path.join(distDir, 'index.html');
+      try {
+        const rawHtml = fs.readFileSync(indexPath, 'utf8');
+        const allJobs = await fetchAllLiveApprovedJobsForSeo().catch(() => []);
+        const html = injectSeoIntoHtml(rawHtml, req.path, allJobs);
+        res.status(200).set({ 'Content-Type': 'text/html' }).send(html);
+      } catch {
+        res.sendFile(indexPath);
+      }
     });
   }
 

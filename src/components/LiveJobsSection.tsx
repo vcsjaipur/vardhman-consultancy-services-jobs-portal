@@ -19,6 +19,7 @@ import {
   PortalModalType,
 } from '../types/portal';
 import { buildJobShareUrl, maskCompanyName } from '../utils/jobHelpers';
+import { buildJobPath } from '../utils/jobSeo';
 import { computeSmartMatch } from '../utils/smartMatch';
 import { JobTrendsSection } from './JobTrendsSection';
 import { JobCardSkeleton } from './SkeletonLoaders';
@@ -300,7 +301,8 @@ export function LiveJobsSection({
               const isSaved = savedJobIds.includes(job.id);
               const orgLabel = maskCompanyName(job.company, job.companyMasked);
               const smartMatch = computeSmartMatch(job, candidate);
-              const shareUrl = buildJobShareUrl(job.id);
+              const jobPath = buildJobPath(job, jobs);
+              const shareUrl = buildJobShareUrl(job, jobs);
               const shareText = `${job.title} (${job.location} · ${job.salary}) via Vardhman Consultancy Services`;
 
               return (
@@ -426,9 +428,17 @@ export function LiveJobsSection({
                       className="min-h-[42px] px-3"
                     />
 
-                    <span className="min-h-[42px] px-3 py-2 rounded-xl border border-[#D4AF37]/60 bg-[#FBF4DC]/60 group-hover:bg-[#D4AF37] text-[#062856] font-bold text-xs sm:text-sm inline-flex items-center justify-center transition-colors whitespace-nowrap">
+                    <a
+                      href={jobPath}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onSelectJob(job.id);
+                      }}
+                      className="min-h-[42px] px-3 py-2 rounded-xl border border-[#D4AF37]/60 bg-[#FBF4DC]/60 group-hover:bg-[#D4AF37] text-[#062856] font-bold text-xs sm:text-sm inline-flex items-center justify-center transition-colors whitespace-nowrap"
+                    >
                       Details
-                    </span>
+                    </a>
                   </div>
                 </article>
               );

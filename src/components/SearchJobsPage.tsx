@@ -35,6 +35,7 @@ import {
 } from '../types/portal';
 import { JOBS_PER_PAGE } from '../utils/firestorePortal';
 import { buildJobShareUrl, maskCompanyName } from '../utils/jobHelpers';
+import { buildJobPath } from '../utils/jobSeo';
 import { computeSmartMatch } from '../utils/smartMatch';
 import { JobTrendsSection } from './JobTrendsSection';
 import { JobListRowSkeleton } from './SkeletonLoaders';
@@ -1047,7 +1048,8 @@ export function SearchJobsPage({
                     const maskedCompany = maskCompanyName(job.company, job.companyMasked);
                     const isSaved = savedJobIds.includes(job.id);
                     const smartMatch = computeSmartMatch(job, candidate);
-                    const shareUrl = buildJobShareUrl(job.id);
+                    const jobPath = buildJobPath(job, jobs);
+                    const shareUrl = buildJobShareUrl(job, jobs);
                     const shareText = `${job.title} (${job.location} · ${job.salary}) via Vardhman Consultancy Services`;
 
                     return (
@@ -1164,10 +1166,18 @@ export function SearchJobsPage({
                             />
                           </div>
 
-                          <span className="min-h-[40px] px-3 py-2 text-xs sm:text-sm font-semibold text-[#062856] group-hover:text-[#9A6F04] inline-flex items-center gap-1.5 transition-colors">
+                          <a
+                            href={jobPath}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onSelectJob(job.id);
+                            }}
+                            className="min-h-[40px] px-3 py-2 text-xs sm:text-sm font-semibold text-[#062856] group-hover:text-[#9A6F04] inline-flex items-center gap-1.5 transition-colors"
+                          >
                             <span>View Job Details</span>
                             <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                          </span>
+                          </a>
                         </div>
                       </article>
                     );

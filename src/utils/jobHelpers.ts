@@ -1,4 +1,5 @@
 import { JobListing, SearchPageFilters } from '../types/portal';
+import { buildJobPath } from './jobSeo';
 
 export const CONFIDENTIAL_COMPANY_LABEL = 'Confidential - Apply via VCS';
 export const OFFICIAL_EMAIL = 'info@vardhmanconsultancy.com';
@@ -101,18 +102,35 @@ export function base64ToPdfBlobUrl(base64Input: string): string | null {
   }
 }
 
-export function buildJobShareUrl(jobId: string): string {
-  if (typeof window === 'undefined') {
-    return `/#job/${encodeURIComponent(jobId)}`;
+export function buildJobShareUrl(
+  jobOrId:
+    | string
+    | (Pick<JobListing, 'id' | 'title' | 'location'> & {
+        createdAt?: string;
+        postedAt?: string;
+      }),
+  allJobs?: readonly JobListing[]
+): string {
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://www.jobsnia.com';
+  if (typeof jobOrId === 'string') {
+    const matched = allJobs?.find((item) => item.id === jobOrId);
+    if (matched) {
+      return `${origin}${buildJobPath(matched, allJobs)}`;
+    }
+    return `${origin}/jobs/${encodeURIComponent(jobOrId)}`;
   }
-  return `${window.location.origin}${window.location.pathname}#job/${encodeURIComponent(jobId)}`;
+  return `${origin}${buildJobPath(jobOrId, allJobs)}`;
 }
 
 export async function shareJobListing(
-  job: Pick<JobListing, 'id' | 'title' | 'location' | 'salary'>
+  job: Pick<JobListing, 'id' | 'title' | 'location' | 'salary'> & {
+    createdAt?: string;
+    postedAt?: string;
+  }
 ): Promise<'shared' | 'copied' | 'failed'> {
   if (typeof window === 'undefined') return 'failed';
-  const shareUrl = `${window.location.origin}/#job/${encodeURIComponent(job.id)}`;
+  const shareUrl = buildJobShareUrl(job);
   const shareText = `${job.title} (${job.location}) — ${job.salary} | Apply via Vardhman Consultancy Services`;
 
   try {

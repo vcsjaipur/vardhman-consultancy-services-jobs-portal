@@ -20,6 +20,7 @@ import { LiveJobsSection } from './components/LiveJobsSection';
 import { LoginPage } from './components/LoginPage';
 import { PortalActionModal } from './components/PortalActionModal';
 import { PostJobPage } from './components/PostJobPage';
+import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
 import { ReferAndEarnPage } from './components/ReferAndEarnPage';
 import { RegisterPage } from './components/RegisterPage';
 import { SearchJobsPage } from './components/SearchJobsPage';
@@ -93,6 +94,7 @@ import {
   syncUserProfileToFirestore,
   updateJobApprovalInFirestore,
 } from './utils/firestorePortal';
+import { buildJobPath, findJobBySlugOrId, getJobSlug } from './utils/jobSeo';
 import { updateSeoForRoute } from './utils/seoManager';
 import {
   checkCrossRoleConflictInSharedPortal,
@@ -147,6 +149,7 @@ const INITIAL_SEARCH_PAGE_FILTERS: SearchPageFilters = {
 function parseRouteFromHash(): {
   page: PortalPageView;
   jobId: string | null;
+  jobSlug?: string | null;
   portalRole?: UserRole;
   searchQuery?: string;
   incomingRefCode?: string;
@@ -225,6 +228,9 @@ function parseRouteFromHash(): {
   if (clean === 'job-seeker-terms') {
     return { page: 'job-seeker-terms', jobId: null };
   }
+  if (clean === 'privacy-policy') {
+    return { page: 'privacy-policy', jobId: null };
+  }
   if (clean === 'congratulations') {
     return { page: 'congratulations', jobId: null };
   }
@@ -233,10 +239,10 @@ function parseRouteFromHash(): {
   }
   if (rawHash.startsWith('#job/')) {
     const id = decodeURIComponent(rawHash.slice('#job/'.length));
-    return { page: 'job-details', jobId: id || null };
+    return { page: 'job-details', jobId: id || null, jobSlug: id || null };
   }
 
-  // Also support clean SEO URLs (e.g. https://www.jobsnia.com/search-jobs or /job/123)
+  // Clean SEO URLs (e.g. https://www.jobsnia.com/jobs/pharma-sales-manager-mumbai, /search-jobs)
   const cleanPath = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
   if (
     cleanPath === 'refer-and-earn' ||
@@ -261,6 +267,16 @@ function parseRouteFromHash(): {
   if (cleanPath === 'search-jobs' || cleanPath === 'jobs') {
     return { page: 'search-jobs', jobId: null, searchQuery: queryParam || undefined };
   }
+  if (cleanPath.startsWith('jobs/')) {
+    const rawSlug = window.location.pathname.replace(/^\/+/, '').slice('jobs/'.length).replace(/\/+$/, '');
+    let slug = rawSlug;
+    try {
+      slug = decodeURIComponent(rawSlug);
+    } catch {
+      // Keep rawSlug if malformed
+    }
+    return { page: 'job-details', jobId: null, jobSlug: slug || null };
+  }
   if (cleanPath === 'about-us' || cleanPath === 'about') {
     return { page: 'about-us', jobId: null };
   }
@@ -281,6 +297,12 @@ function parseRouteFromHash(): {
   }
   if (cleanPath === 'job-seeker-terms') {
     return { page: 'job-seeker-terms', jobId: null };
+  }
+  if (cleanPath === 'privacy-policy') {
+    return { page: 'privacy-policy', jobId: null };
+  }
+  if (cleanPath === 'congratulations') {
+    return { page: 'congratulations', jobId: null };
   }
   if (cleanPath === 'register') {
     return { page: 'register', jobId: null, portalRole: 'candidate' };
@@ -312,7 +334,7 @@ function parseRouteFromHash(): {
   if (window.location.pathname.startsWith('/job/')) {
     const rawId = window.location.pathname.slice('/job/'.length).replace(/\/+$/, '');
     const id = decodeURIComponent(rawId);
-    return { page: 'job-details', jobId: id || null };
+    return { page: 'job-details', jobId: id || null, jobSlug: id || null };
   }
   if (queryParam) {
     return { page: 'search-jobs', jobId: null, searchQuery: queryParam };
@@ -415,6 +437,9 @@ export default function App() {
   const initialRoute = parseRouteFromHash();
   const [currentPage, setCurrentPage] = useState<PortalPageView>(initialRoute.page);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(initialRoute.jobId);
+  const [selectedJobSlug, setSelectedJobSlug] = useState<string | null>(
+    initialRoute.jobSlug || null
+  );
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(auth.currentUser);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(() =>
@@ -1078,10 +1103,11 @@ export default function App() {
   }, [firebaseUser, candidate?.id, candidate?.role, adminSubscriptionRetrySeq]);
 
   useEffect(() => {
-    const handleHashChange = () => {
+    const handleRouteChange = () => {
       const next = parseRouteFromHash();
       setCurrentPage(next.page);
       setSelectedJobId(next.jobId);
+      setSelectedJobSlug(next.jobSlug || null);
       if (next.portalRole) {
         setRegisterDefaultRole(next.portalRole);
         setLoginPortalRole(next.portalRole);
@@ -1094,41 +1120,69 @@ export default function App() {
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('hashchange', handleRouteChange);
+    window.addEventListener('popstate', handleRouteChange);
+    return () => {
+      window.removeEventListener('hashchange', handleRouteChange);
+      window.removeEventListener('popstate', handleRouteChange);
+    };
   }, []);
 
   useEffect(() => {
     const selectedJob =
-      currentPage === 'job-details' && selectedJobId
-        ? approvedJobs.find((job) => job.id === selectedJobId) || null
+      currentPage === 'job-details'
+        ? (selectedJobId
+            ? approvedJobs.find((job) => job.id === selectedJobId) || null
+            : null) ||
+          (selectedJobSlug ? findJobBySlugOrId(approvedJobs, selectedJobSlug) : null)
         : null;
+
+    if (currentPage === 'job-details' && selectedJob) {
+      if (selectedJobId !== selectedJob.id) {
+        setSelectedJobId(selectedJob.id);
+      }
+      const seoPath = buildJobPath(selectedJob, approvedJobs);
+      if (
+        window.location.pathname.startsWith('/job/') ||
+        window.location.hash.startsWith('#job/')
+      ) {
+        window.history.replaceState(null, '', seoPath);
+      }
+    }
+
     updateSeoForRoute({
       page: currentPage,
       selectedJob,
       approvedJobs,
     });
-  }, [currentPage, selectedJobId, approvedJobs]);
+  }, [currentPage, selectedJobId, selectedJobSlug, approvedJobs]);
 
   useEffect(() => {
-    if (currentPage !== 'job-details' || !selectedJobId) return;
-    if (approvedJobs.some((job) => job.id === selectedJobId)) return;
+    if (currentPage !== 'job-details') return;
+    const alreadyMatched =
+      (selectedJobId && approvedJobs.some((job) => job.id === selectedJobId)) ||
+      (selectedJobSlug && Boolean(findJobBySlugOrId(approvedJobs, selectedJobSlug)));
+    if (alreadyMatched) return;
 
     let cancelled = false;
-    void Promise.all([
-      fetchSharedJobById(selectedJobId).catch(() => null),
-      fetchPublicJobById(selectedJobId).catch(() => null),
-    ]).then(([sharedJob, publicJob]) => {
-      const fetchedJob = sharedJob || publicJob;
-      if (cancelled || !fetchedJob) return;
-      setApprovedJobs((prev) =>
-        prev.some((j) => j.id === fetchedJob.id) ? prev : [fetchedJob, ...prev]
-      );
-    });
+    if (selectedJobId) {
+      void Promise.all([
+        fetchSharedJobById(selectedJobId).catch(() => null),
+        fetchPublicJobById(selectedJobId).catch(() => null),
+      ]).then(([sharedJob, publicJob]) => {
+        const fetchedJob = sharedJob || publicJob;
+        if (cancelled || !fetchedJob) return;
+        setApprovedJobs((prev) =>
+          prev.some((j) => j.id === fetchedJob.id) ? prev : [fetchedJob, ...prev]
+        );
+      });
+    } else if (selectedJobSlug) {
+      void loadApprovedJobs();
+    }
     return () => {
       cancelled = true;
     };
-  }, [currentPage, selectedJobId, approvedJobs]);
+  }, [currentPage, selectedJobId, selectedJobSlug, approvedJobs]);
 
   useEffect(() => {
     if (!candidate) return;
@@ -1147,8 +1201,9 @@ export default function App() {
     ) {
       setCurrentPage('employer-dashboard');
       setSelectedJobId(null);
-      if (window.location.hash !== '#employer-dashboard') {
-        window.location.hash = '#employer-dashboard';
+      setSelectedJobSlug(null);
+      if (window.location.pathname !== '/employer-dashboard' || window.location.hash) {
+        window.history.replaceState(null, '', '/employer-dashboard');
       }
     } else if (
       candidate.role === 'candidate' &&
@@ -1160,8 +1215,9 @@ export default function App() {
     ) {
       setCurrentPage('dashboard');
       setSelectedJobId(null);
-      if (window.location.hash !== '#dashboard') {
-        window.location.hash = '#dashboard';
+      setSelectedJobSlug(null);
+      if (window.location.pathname !== '/dashboard' || window.location.hash) {
+        window.history.replaceState(null, '', '/dashboard');
       }
     } else if (
       candidate.role === 'admin' &&
@@ -1169,8 +1225,9 @@ export default function App() {
     ) {
       setCurrentPage('admin-dashboard');
       setSelectedJobId(null);
-      if (window.location.hash !== '#admin-dashboard') {
-        window.location.hash = '#admin-dashboard';
+      setSelectedJobSlug(null);
+      if (window.location.pathname !== '/admin-dashboard' || window.location.hash) {
+        window.history.replaceState(null, '', '/admin-dashboard');
       }
     }
   }, [candidate, currentPage]);
@@ -1187,16 +1244,18 @@ export default function App() {
       loadEmployerJobsList();
       setCurrentPage('employer-dashboard');
       setSelectedJobId(null);
-      if (window.location.hash !== '#employer-dashboard') {
-        window.location.hash = '#employer-dashboard';
+      setSelectedJobSlug(null);
+      if (window.location.pathname !== '/employer-dashboard' || window.location.hash) {
+        window.history.pushState(null, '', '/employer-dashboard');
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     setCurrentPage('home');
     setSelectedJobId(null);
-    if (window.location.hash) {
-      window.history.pushState(null, '', window.location.pathname + window.location.search);
+    setSelectedJobSlug(null);
+    if (window.location.pathname !== '/' || window.location.hash) {
+      window.history.pushState(null, '', '/');
     }
     if (scrollTargetId) {
       window.setTimeout(() => {
@@ -1221,15 +1280,22 @@ export default function App() {
       | 'build-resume'
       | 'interview-tips'
       | 'job-seeker-terms'
+      | 'privacy-policy'
       | 'congratulations'
       | 'vcs-insights'
       | 'refer-and-earn',
-    hash: string
+    routeTarget: string
   ) => {
     setCurrentPage(page);
     setSelectedJobId(null);
-    if (window.location.hash !== hash) {
-      window.location.hash = hash;
+    setSelectedJobSlug(null);
+    const cleanPath = routeTarget.startsWith('#')
+      ? `/${routeTarget.replace(/^#\/?/, '')}`
+      : routeTarget.startsWith('/')
+        ? routeTarget
+        : `/${routeTarget}`;
+    if (window.location.pathname !== cleanPath || window.location.hash) {
+      window.history.pushState(null, '', cleanPath);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1360,11 +1426,21 @@ export default function App() {
   };
 
   const handleSelectJob = (jobId: string) => {
+    const matchedJob =
+      approvedJobs.find((job) => job.id === jobId) ||
+      employerJobs.find((job) => job.id === jobId) ||
+      adminJobs.find((job) => job.id === jobId) ||
+      null;
+    const slug = matchedJob ? getJobSlug(matchedJob, approvedJobs) : jobId;
+    const targetPath = matchedJob
+      ? buildJobPath(matchedJob, approvedJobs)
+      : `/jobs/${encodeURIComponent(jobId)}`;
+
     setSelectedJobId(jobId);
+    setSelectedJobSlug(slug);
     setCurrentPage('job-details');
-    const targetHash = `#job/${encodeURIComponent(jobId)}`;
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
+    if (window.location.pathname !== targetPath || window.location.hash) {
+      window.history.pushState(null, '', targetPath);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1788,9 +1864,12 @@ export default function App() {
 
   const filteredSearchPageJobs = filterJobsList(approvedJobs, appliedSearchPageFilters);
   const selectedJob =
-    selectedJobId !== null
-      ? approvedJobs.find((job) => job.id === selectedJobId) ?? null
-      : null;
+    (selectedJobId
+      ? approvedJobs.find((job) => job.id === selectedJobId) || null
+      : null) ||
+    (selectedJobSlug
+      ? findJobBySlugOrId(approvedJobs, selectedJobSlug)
+      : null);
 
   return (
     <div id="top" className="min-h-screen flex flex-col bg-white text-slate-900">
@@ -2096,6 +2175,14 @@ export default function App() {
             onBackHome={() => navigateToHome()}
             onGoToSearchJobs={handleNavigateSearchJobs}
             onGoToBuildResume={handleNavigateBuildResume}
+          />
+        )}
+
+        {currentPage === 'privacy-policy' && (
+          <PrivacyPolicyPage
+            onBackHome={() => navigateToHome()}
+            onGoToSearchJobs={handleNavigateSearchJobs}
+            onGoToTerms={handleNavigateJobSeekerTerms}
           />
         )}
 

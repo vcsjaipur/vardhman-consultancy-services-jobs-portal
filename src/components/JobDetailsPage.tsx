@@ -130,7 +130,7 @@ export function JobDetailsPage({
   }
 
   const companyOrHospitalName = maskCompanyName(job.company, job.companyMasked);
-  const shareUrl = buildJobShareUrl(job.id);
+  const shareUrl = buildJobShareUrl(job);
   const shareText = `${job.title} (${job.location} · ${job.salary}) via Vardhman Consultancy Services`;
   const smartMatch = computeSmartMatch(job, candidate);
   const isVerifiedEmployer = job.status !== 'Pending' && job.status !== 'Rejected';
