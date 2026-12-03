@@ -29,7 +29,6 @@ import {
   getStoredToken,
   normalizeEmailInput,
   normalizeMobileInput,
-  readPdfFileAsBase64,
   submitJobApplication,
   submitPublicApplication,
   uploadCandidatePhoto,
@@ -57,12 +56,73 @@ import {
 
 const APPLY_MODAL_DRAFT_KEY = 'vcs_draft_apply_modal_v3';
 const MIN_COMPLETION_PERCENT = 85;
+const MAX_OPS_RESUME_BYTES = 8 * 1024 * 1024; // 8 MB
 
 export interface PreAttachedResumeFile {
   fileName: string;
   base64: string;
   sizeBytes: number;
   resumeText?: string;
+}
+
+function inferResumeMimeFromName(fileName: string): string {
+  const lower = (fileName || '').toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.doc')) return 'application/msword';
+  if (lower.endsWith('.docx')) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.png')) return 'image/png';
+  return 'application/pdf';
+}
+
+async function readSupportedResumeFileUpTo8Mb(file: File): Promise<PreAttachedResumeFile> {
+  const lower = file.name.toLowerCase();
+  const allowedMimes = new Set([
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'image/jpeg',
+    'image/jpg',
+    'image/png',
+  ]);
+  const hasAllowedExt =
+    lower.endsWith('.pdf') ||
+    lower.endsWith('.doc') ||
+    lower.endsWith('.docx') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.png');
+
+  if (!allowedMimes.has(file.type) && !hasAllowedExt) {
+    throw new Error('Only PDF, Word (.doc, .docx), JPG, and PNG files are allowed (max 8 MB).');
+  }
+  if (file.size === 0) {
+    throw new Error('The selected resume file is empty.');
+  }
+  if (file.size > MAX_OPS_RESUME_BYTES) {
+    throw new Error('Resume file must be 8 MB or smaller.');
+  }
+
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read the selected resume file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Could not read the selected resume file.'));
+    reader.readAsDataURL(file);
+  });
+
+  return {
+    fileName: file.name,
+    base64,
+    sizeBytes: file.size,
+  };
 }
 
 function calculateAgeFromDob(dobStr: string): string {
@@ -222,6 +282,7 @@ export function ApplyJobModal({
   const [currentCtc, setCurrentCtc] = useState('');
   const [expectedCtc, setExpectedCtc] = useState('');
   const [noticePeriod, setNoticePeriod] = useState('');
+  const [reasonForJobChange, setReasonForJobChange] = useState('');
   const [postApplied, setPostApplied] = useState('');
   const [skills, setSkills] = useState('');
   const [careerSummary, setCareerSummary] = useState('');
@@ -286,6 +347,7 @@ export function ApplyJobModal({
       currentCtc?: string;
       expectedCtc?: string;
       noticePeriod?: string;
+      reasonForJobChange?: string;
       postApplied: string;
       skills?: string;
       careerSummary?: string;
@@ -332,6 +394,7 @@ export function ApplyJobModal({
     setCurrentCtc(candidate?.currentCtc || draft?.currentCtc || '');
     setExpectedCtc(candidate?.expectedSalary || draft?.expectedCtc || '');
     setNoticePeriod(candidate?.noticePeriod || draft?.noticePeriod || '');
+    setReasonForJobChange(draft?.reasonForJobChange || '');
     setPostApplied(job ? job.jobTitle || job.title : draft?.postApplied || '');
     setSkills(
       (candidate?.keySkills && candidate.keySkills.length > 0
@@ -413,6 +476,7 @@ export function ApplyJobModal({
       currentCtc,
       expectedCtc,
       noticePeriod,
+      reasonForJobChange,
       postApplied,
       skills,
       careerSummary,
@@ -438,6 +502,7 @@ export function ApplyJobModal({
     currentCtc,
     expectedCtc,
     noticePeriod,
+    reasonForJobChange,
     postApplied,
     skills,
     careerSummary,
@@ -496,7 +561,7 @@ export function ApplyJobModal({
       done: skills.trim().length >= 2 && careerSummary.trim().length >= 10,
     },
     { key: 'photo', label: 'Selfie / Passport Photo', done: hasPhoto },
-    { key: 'resume', label: 'PDF Resume', done: hasResume },
+    { key: 'resume', label: 'Resume / CV (PDF, Word, JPG/PNG)', done: hasResume },
     { key: 'terms', label: 'Candidate Declaration', done: termsAccepted },
   ];
 
@@ -576,14 +641,7 @@ export function ApplyJobModal({
     setError('');
     setMissingResumePrompt(false);
     try {
-      const parsed = await readPdfFileAsBase64(file);
-      if (parsed.base64.length > MAX_SHARED_RESUME_BASE64_CHARS) {
-        setCustomResume(null);
-        setCustomResumeFile(null);
-        if (fileInputRef.current) fileInputRef.current.value = '';
-        setError('Please upload a PDF resume smaller than 580 KB.');
-        return;
-      }
+      const parsed = await readSupportedResumeFileUpTo8Mb(file);
       setCustomResume(parsed);
       setCustomResumeFile(file);
       setUseProfileResume(false);
@@ -592,7 +650,10 @@ export function ApplyJobModal({
       setCustomResumeFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
       setError(
-        toFriendlyPortalError(err, 'Please select a valid PDF (.pdf) resume file.')
+        toFriendlyPortalError(
+          err,
+          'Please select a valid PDF, Word (.doc/.docx), JPG, or PNG resume file (max 8 MB).'
+        )
       );
     }
   };
@@ -668,7 +729,7 @@ export function ApplyJobModal({
     if (!usingSaved && !customResume) {
       setMissingResumePrompt(true);
       setError(
-        'Your Resume (PDF) is required to complete final submission. Upload your PDF below or build a recruiter-ready resume now.'
+        'Your Resume (PDF, Word, JPG, or PNG) is required to complete final submission. Upload your file below or build a recruiter-ready resume now.'
       );
       return;
     }
@@ -704,9 +765,17 @@ export function ApplyJobModal({
 
       const finalResumeFileName =
         customResume?.fileName || candidate?.resumeFileName || 'resume.pdf';
-      if (!finalResumeFileName.toLowerCase().endsWith('.pdf')) {
+      const lowerResumeName = finalResumeFileName.toLowerCase();
+      const hasSupportedExt =
+        lowerResumeName.endsWith('.pdf') ||
+        lowerResumeName.endsWith('.doc') ||
+        lowerResumeName.endsWith('.docx') ||
+        lowerResumeName.endsWith('.jpg') ||
+        lowerResumeName.endsWith('.jpeg') ||
+        lowerResumeName.endsWith('.png');
+      if (!hasSupportedExt) {
         setIsSubmitting(false);
-        setError('Only PDF files (.pdf) are allowed for Resume / CV upload.');
+        setError('Only PDF, Word (.doc, .docx), JPG, and PNG files are allowed for Resume / CV upload.');
         return;
       }
 
@@ -718,13 +787,8 @@ export function ApplyJobModal({
           setIsSubmitting(false);
           setMissingResumePrompt(true);
           setError(
-            'Could not attach your saved resume file. Please upload your PDF resume below or create one using Build Resume.'
+            'Could not attach your saved resume file. Please upload your resume below or create one using Build Resume.'
           );
-          return;
-        }
-        if (fetched.length > MAX_SHARED_RESUME_BASE64_CHARS) {
-          setIsSubmitting(false);
-          setError('Saved PDF exceeds 580 KB. Please upload a smaller PDF file.');
           return;
         }
         finalResumeBase64 = fetched;
@@ -733,7 +797,7 @@ export function ApplyJobModal({
       if (!finalResumeBase64) {
         setIsSubmitting(false);
         setMissingResumePrompt(true);
-        setError('Please upload or build your PDF Resume to submit.');
+        setError('Please upload or build your Resume / CV to submit.');
         return;
       }
 
@@ -775,16 +839,18 @@ export function ApplyJobModal({
 
       const cleanSummary = careerSummary.trim();
       const cleanSkills = skills.trim();
+      const cleanReasonForChange = reasonForJobChange.trim();
       const cleanMessage = message.trim();
       const combinedResumeSummary = [cleanSummary, cleanSkills ? `Skills: ${cleanSkills}` : '']
         .filter(Boolean)
         .join(' | ');
 
+      const resumeFallbackMime = inferResumeMimeFromName(finalResumeFileName);
       const finalResumeFile =
         (customResumeFile && customResumeFile.name === finalResumeFileName
           ? customResumeFile
           : null) ||
-        dataUrlToFile(finalResumeBase64, finalResumeFileName, 'application/pdf');
+        dataUrlToFile(finalResumeBase64, finalResumeFileName, resumeFallbackMime);
 
       const safeOpsPhotoUrl = resolvedPhotoBase64
         ? await shrinkPhotoDataUrlForOps(resolvedPhotoBase64, 145000)
@@ -819,6 +885,7 @@ export function ApplyJobModal({
         currentCtc.trim() || expectedCtc.trim() || noticePeriod.trim()
           ? `CTC & Notice: Current ${currentCtc.trim() || 'N/A'} | Expected ${expectedCtc.trim() || 'N/A'} | Notice ${noticePeriod.trim() || 'N/A'}`
           : '',
+        cleanReasonForChange ? `Reason for Job Change: ${cleanReasonForChange}` : '',
         cleanSkills ? `Skills: ${cleanSkills}` : '',
         cleanSummary ? `Career Summary: ${cleanSummary}` : '',
         cleanMessage ? `Applicant Message: ${cleanMessage}` : '',
@@ -832,35 +899,17 @@ export function ApplyJobModal({
               .map((w) => `${w.designation} at ${w.company} (${w.fromDate} - ${w.currentlyWorking ? 'Present' : w.toDate})`)
               .join('; ')}`
           : '',
-        `Resume PDF: ${finalResumeFileName}`,
+        `Resume File: ${finalResumeFileName}`,
       ]
         .filter(Boolean)
         .join('\n');
 
-      // 1. Primary Firebase Resume Godam save
-      const godamEntry = await createResumeGodamEntryInFirestore({
-        entryId,
-        jobId: targetJobId,
-        jobTitle: cleanPost,
-        companyMasked,
-        applicantName: cleanName,
-        applicantEmail: cleanEmail,
-        applicantPhone: cleanPhone,
-        city: cleanCity,
-        qualificationExperience: cleanQualExp,
-        resumeSummary: combinedResumeSummary || undefined,
-        resumeFileName: finalResumeFileName,
-        resumeBase64: finalResumeBase64,
-        termsAccepted: true,
-      });
+      const portalSafeResumeBase64 =
+        finalResumeBase64.length <= MAX_SHARED_RESUME_BASE64_CHARS
+          ? finalResumeBase64
+          : finalResumeBase64.slice(0, MAX_SHARED_RESUME_BASE64_CHARS);
 
-      const enrichedEntry: JobApplication = {
-        ...godamEntry,
-        applicantPhotoUrl: resolvedPhotoBase64 || photoPreviewUrl || undefined,
-        applicationCompleteness: completionPercent,
-      };
-
-      // 2. Backend Server DB & Shared External Portal Sync
+      // 1. Primary Firebase Resume Godam + Backend Server DB + Shared External Portal + Ops Portal Sync
       const apiPromise =
         candidate && token && !token.startsWith('static_') && job
           ? submitJobApplication({
@@ -881,7 +930,7 @@ export function ApplyJobModal({
               applicationCompleteness: completionPercent,
               useProfileResume: usingSaved,
               resumeFileName: finalResumeFileName,
-              resumeBase64: finalResumeBase64,
+              resumeBase64: portalSafeResumeBase64,
               termsAccepted: true,
             })
           : submitPublicApplication({
@@ -901,11 +950,26 @@ export function ApplyJobModal({
               applicantPhotoBase64: resolvedPhotoBase64 || undefined,
               applicationCompleteness: completionPercent,
               resumeFileName: finalResumeFileName,
-              resumeBase64: finalResumeBase64,
+              resumeBase64: portalSafeResumeBase64,
               termsAccepted: true,
             });
 
-      const [apiResult] = await Promise.allSettled([
+      const [godamResult, apiResult, , opsResult] = await Promise.allSettled([
+        createResumeGodamEntryInFirestore({
+          entryId,
+          jobId: targetJobId,
+          jobTitle: cleanPost,
+          companyMasked,
+          applicantName: cleanName,
+          applicantEmail: cleanEmail,
+          applicantPhone: cleanPhone,
+          city: cleanCity,
+          qualificationExperience: cleanQualExp,
+          resumeSummary: combinedResumeSummary || undefined,
+          resumeFileName: finalResumeFileName,
+          resumeBase64: portalSafeResumeBase64,
+          termsAccepted: true,
+        }),
         apiPromise,
         submitCandidateApplicationToSharedPortal({
           name: cleanName,
@@ -917,7 +981,10 @@ export function ApplyJobModal({
           termsAccepted: true,
           jobId: targetJobId,
           resumeFileName: finalResumeFileName,
-          resumeBase64: finalResumeBase64,
+          resumeBase64:
+            finalResumeBase64.length <= MAX_SHARED_RESUME_BASE64_CHARS
+              ? finalResumeBase64
+              : '',
           resumeSummary: combinedResumeSummary || undefined,
           applicantPhotoBase64: resolvedPhotoBase64 || undefined,
           applicationCompleteness: completionPercent,
@@ -943,19 +1010,60 @@ export function ApplyJobModal({
           currentCtc: currentCtc.trim() || undefined,
           expectedCtc: expectedCtc.trim() || undefined,
           noticePeriod: noticePeriod.trim() || undefined,
+          reasonForJobChange: cleanReasonForChange || undefined,
           skills: cleanSkills || undefined,
           careerSummary: cleanSummary || undefined,
           resumeFile: finalResumeFile,
-          resumeDataUrl: finalResumeBase64.length <= 700000 ? finalResumeBase64 : undefined,
+          resumeDataUrl: finalResumeBase64.length <= 680000 ? finalResumeBase64 : undefined,
           resumeText: structuredResumeText || undefined,
           message:
             cleanMessage ||
-            [cleanSummary, finalResumeFileName ? `Resume PDF: ${finalResumeFileName}` : '']
+            [
+              cleanReasonForChange ? `Reason: ${cleanReasonForChange}` : '',
+              cleanSummary,
+              finalResumeFileName ? `Resume: ${finalResumeFileName}` : '',
+            ]
               .filter(Boolean)
               .join(' | ') ||
             undefined,
         }),
       ]);
+
+      if (godamResult.status === 'rejected' && opsResult.status === 'rejected') {
+        throw godamResult.reason;
+      }
+
+      const godamEntry: JobApplication =
+        godamResult.status === 'fulfilled'
+          ? godamResult.value
+          : {
+              id: entryId,
+              candidateId: auth.currentUser?.uid || candidate?.id || '',
+              jobId: targetJobId,
+              jobTitle: cleanPost,
+              companyMasked,
+              location: job?.location || cleanCity,
+              city: cleanCity,
+              salary: job?.salary || 'As per Industry Standards',
+              experience: job?.experience || cleanQualExp,
+              qualificationExperience: cleanQualExp,
+              resumeSummary: combinedResumeSummary || undefined,
+              applicantName: cleanName,
+              applicantEmail: cleanEmail,
+              applicantPhone: cleanPhone,
+              resumeId: candidate?.resumeId || entryId,
+              resumeFileName: finalResumeFileName,
+              termsAccepted: true,
+              appliedAt: new Date().toISOString(),
+              status: 'Submitted',
+              source: 'resume-godam',
+            };
+
+      const enrichedEntry: JobApplication = {
+        ...godamEntry,
+        applicantPhotoUrl: resolvedPhotoBase64 || photoPreviewUrl || undefined,
+        applicationCompleteness: completionPercent,
+      };
 
       if (apiResult.status === 'rejected') {
         const reason = apiResult.reason;
@@ -1514,6 +1622,25 @@ export function ApplyJobModal({
                 </div>
               </div>
 
+              {/* Reason for Job Change */}
+              <div>
+                <label
+                  htmlFor="apply-reason-change"
+                  className="block text-xs font-semibold text-[#063B7A] mb-1.5"
+                >
+                  Reason for Job Change
+                </label>
+                <input
+                  id="apply-reason-change"
+                  type="text"
+                  maxLength={500}
+                  value={reasonForJobChange}
+                  onChange={(e) => setReasonForJobChange(e.target.value)}
+                  placeholder="e.g. Career growth, relocation, better role alignment"
+                  className="w-full min-h-[44px] px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:border-[#063B7A] focus:outline-none focus:ring-2 focus:ring-[#063B7A]/15"
+                />
+              </div>
+
               {/* Key Skills */}
               <div>
                 <label
@@ -1692,10 +1819,10 @@ export function ApplyJobModal({
                 )}
               </div>
 
-              {/* 6. Upload Resume / CV - PDF Only + Build Resume Redirect */}
+              {/* 6. Upload Resume / CV - PDF, Word (.doc/.docx), JPG, PNG up to 8 MB */}
               <div>
                 <span className="block text-xs font-semibold text-[#063B7A] mb-1.5">
-                  Resume / CV — PDF Only (Max 580 KB) *
+                  Resume / CV — PDF, Word (.doc/.docx), JPG or PNG (Max 8 MB) *
                 </span>
 
                 {candidate?.resumeId && candidate?.resumeFileName && (
@@ -1719,7 +1846,7 @@ export function ApplyJobModal({
                         aria-hidden="true"
                       />
                       <span className="text-sm text-slate-800 truncate">
-                        Use saved profile PDF: <strong>{candidate.resumeFileName}</strong>
+                        Use saved profile resume: <strong>{candidate.resumeFileName}</strong>
                       </span>
                     </label>
                   </div>
@@ -1741,15 +1868,15 @@ export function ApplyJobModal({
                     {customResume
                       ? `Attached: ${customResume.fileName}`
                       : candidate?.resumeFileName
-                        ? 'Or upload a different Resume / CV (.pdf)'
-                        : 'Select Resume / CV PDF (.pdf only)'}
+                        ? 'Or upload a different Resume / CV (.pdf, .doc, .docx, .jpg, .png)'
+                        : 'Select Resume / CV (PDF, Word, JPG, PNG · Max 8 MB)'}
                   </span>
                 </label>
                 <input
                   ref={fileInputRef}
                   id="apply-resume-pdf"
                   type="file"
-                  accept=".pdf,application/pdf"
+                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
                   onChange={handleFileChange}
                   className="sr-only"
                 />

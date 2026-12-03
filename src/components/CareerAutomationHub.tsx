@@ -377,14 +377,10 @@ export function CareerAutomationHub({
           onApplicationsAdded(runRes.applications);
         }
         void (async () => {
-          let savedPdfBase64 = '';
+          let savedResumeDataUrl = '';
           let savedPhotoDataUrl = '';
           const token = getStoredToken();
-          if (
-            token &&
-            saved.candidate.resumeId &&
-            (saved.candidate.resumeFileName || '').toLowerCase().endsWith('.pdf')
-          ) {
+          if (token && saved.candidate.resumeId) {
             try {
               const res = await fetch(
                 `/api/resumes/${encodeURIComponent(saved.candidate.resumeId)}`,
@@ -392,21 +388,26 @@ export function CareerAutomationHub({
               );
               if (res.ok) {
                 const blob = await res.blob();
-                const dataUrl = await new Promise<string>((resolve) => {
-                  const reader = new FileReader();
-                  reader.onload = () =>
-                    resolve(typeof reader.result === 'string' ? reader.result : '');
-                  reader.onerror = () => resolve('');
-                  reader.readAsDataURL(blob);
-                });
-                if (dataUrl.length <= MAX_SHARED_RESUME_BASE64_CHARS) {
-                  savedPdfBase64 = dataUrl;
+                if (blob.size <= 8 * 1024 * 1024) {
+                  const dataUrl = await new Promise<string>((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = () =>
+                      resolve(typeof reader.result === 'string' ? reader.result : '');
+                    reader.onerror = () => resolve('');
+                    reader.readAsDataURL(blob);
+                  });
+                  savedResumeDataUrl = dataUrl;
                 }
               }
             } catch {
-              savedPdfBase64 = '';
+              savedResumeDataUrl = '';
             }
           }
+
+          const savedPortalBase64 =
+            savedResumeDataUrl.length <= MAX_SHARED_RESUME_BASE64_CHARS
+              ? savedResumeDataUrl
+              : '';
 
           if (saved.candidate.photoUrl) {
             if (saved.candidate.photoUrl.startsWith('data:')) {
@@ -466,8 +467,18 @@ export function CareerAutomationHub({
             const matchedJob = approvedJobs.find((j) => j.id === app.jobId);
             const resumeFileName =
               app.resumeFileName || saved.candidate.resumeFileName || 'resume.pdf';
-            const resumeFileObj = savedPdfBase64
-              ? dataUrlToFile(savedPdfBase64, resumeFileName, 'application/pdf')
+            const lowerName = resumeFileName.toLowerCase();
+            const resumeMime = lowerName.endsWith('.docx')
+              ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+              : lowerName.endsWith('.doc')
+                ? 'application/msword'
+                : lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')
+                  ? 'image/jpeg'
+                  : lowerName.endsWith('.png')
+                    ? 'image/png'
+                    : 'application/pdf';
+            const resumeFileObj = savedResumeDataUrl
+              ? dataUrlToFile(savedResumeDataUrl, resumeFileName, resumeMime)
               : null;
             const autoMessage =
               candSummary || `Auto-Applied (${resumeFileName})`;
@@ -484,7 +495,7 @@ export function CareerAutomationHub({
                 : '',
               candSkills ? `Skills: ${candSkills}` : '',
               candSummary ? `Career Summary: ${candSummary}` : '',
-              `Resume PDF: ${resumeFileName}`,
+              `Resume File: ${resumeFileName}`,
             ]
               .filter(Boolean)
               .join('\n');
@@ -499,7 +510,7 @@ export function CareerAutomationHub({
               termsAccepted: true,
               jobId: app.jobId,
               resumeFileName,
-              resumeBase64: savedPdfBase64,
+              resumeBase64: savedPortalBase64,
             }).catch(() => null);
 
             await submitApplicationToOpsPortal({
@@ -527,14 +538,14 @@ export function CareerAutomationHub({
               careerSummary: candSummary || undefined,
               resumeFile: resumeFileObj,
               resumeDataUrl:
-                savedPdfBase64 && savedPdfBase64.length <= 700000
-                  ? savedPdfBase64
+                savedResumeDataUrl && savedResumeDataUrl.length <= 680000
+                  ? savedResumeDataUrl
                   : undefined,
               resumeText: structuredResumeText || undefined,
               message: autoMessage,
             }).catch(() => null);
 
-            if (savedPdfBase64) {
+            if (savedPortalBase64 && lowerName.endsWith('.pdf')) {
               void createResumeGodamEntryInFirestore({
                 entryId: app.id,
                 jobId: app.jobId,
@@ -546,7 +557,7 @@ export function CareerAutomationHub({
                 city: app.location || saved.candidate.city || 'India',
                 qualificationExperience: qualExp,
                 resumeFileName,
-                resumeBase64: savedPdfBase64,
+                resumeBase64: savedPortalBase64,
                 termsAccepted: true,
               }).catch(() => null);
             }

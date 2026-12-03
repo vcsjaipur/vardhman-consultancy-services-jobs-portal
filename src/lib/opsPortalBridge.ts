@@ -66,6 +66,7 @@ export interface OpsCandidateApplicationInput {
   currentCtc?: string;
   expectedCtc?: string;
   noticePeriod?: string;
+  reasonForJobChange?: string;
   skills?: string;
   careerSummary?: string;
   resumeLink?: string;
@@ -96,6 +97,19 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+function inferMimeTypeFromFileName(fileName: string, fallback = 'application/pdf'): string {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.doc')) return 'application/msword';
+  if (lower.endsWith('.docx')) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return fallback;
+}
+
 // 1. Live Published Jobs (Ops Portal -> JobsNia.com)
 export function subscribeOpsLiveJobs(
   callback: (jobs: OpsPublishedJob[]) => void,
@@ -105,7 +119,15 @@ export function subscribeOpsLiveJobs(
   return onSnapshot(
     q,
     (snap) => {
-      callback(snap.docs.map((d) => d.data() as OpsPublishedJob));
+      callback(
+        snap.docs.map((d) => {
+          const data = d.data() as OpsPublishedJob;
+          return {
+            ...data,
+            id: data.id || d.id,
+          };
+        })
+      );
     },
     (err) => {
       if (onError) onError(err);
@@ -113,7 +135,7 @@ export function subscribeOpsLiveJobs(
   );
 }
 
-// 2. Candidate Application + Resume PDF + All Form Details (JobsNia.com -> Ops Portal)
+// 2. Candidate Application + Resume PDF/Word/Image + All Form Details (JobsNia.com -> Ops Portal)
 export async function submitApplicationToOpsPortal(
   input: OpsCandidateApplicationInput
 ): Promise<string> {
@@ -121,27 +143,56 @@ export async function submitApplicationToOpsPortal(
   let finalResumeLink = input.resumeLink || '';
   let finalResumeDataUrl = input.resumeDataUrl || '';
   const finalResumeFileName = input.resumeFile?.name || '';
-  const finalResumeMimeType = input.resumeFile?.type || '';
+  const finalResumeMimeType =
+    input.resumeFile?.type ||
+    (finalResumeFileName ? inferMimeTypeFromFileName(finalResumeFileName) : '');
   let finalPhotoUrl = input.photoUrl || '';
 
+  // Save uploaded Resume PDF/Word/JPG: inline <= 680 KB, OR Firestore chunked up to 8 MB (vcs-file://), with Storage fallback
   if (input.resumeFile) {
     try {
       const dataUrl = await fileToDataUrl(input.resumeFile);
-      if (dataUrl.length <= 680000) finalResumeDataUrl = dataUrl;
+      if (dataUrl.length <= 680000) {
+        finalResumeDataUrl = dataUrl;
+      } else {
+        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        const chunkSize = 500000;
+        const totalChunks = Math.max(1, Math.ceil(base64.length / chunkSize));
+        if (totalChunks <= 50) {
+          const fileId = `file_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const mime = finalResumeMimeType || 'application/pdf';
+          for (let idx = 0; idx < totalChunks; idx += 1) {
+            const chunkId = `${fileId}_c${idx}`;
+            await setDoc(doc(opsDb, 'resumeFileChunks', chunkId), {
+              id: chunkId,
+              fileId,
+              ownerId: '',
+              chunkIndex: idx,
+              totalChunks,
+              fileName: finalResumeFileName.slice(0, 255),
+              mimeType: mime.slice(0, 100),
+              data: base64.slice(idx * chunkSize, (idx + 1) * chunkSize),
+              createdAt: serverTimestamp(),
+            });
+          }
+          finalResumeLink = `vcs-file://${fileId}`;
+        }
+      }
     } catch {
-      // Ignore FileReader error and keep any fallback resumeDataUrl
+      // Ignore FileReader/chunk error and try Storage fallback below
     }
-    if (!finalResumeLink) {
+    if (!finalResumeLink && !finalResumeDataUrl) {
       try {
         const storageRef = ref(opsStorage, `websiteResumes/${id}_${input.resumeFile.name}`);
         await uploadBytes(storageRef, input.resumeFile);
         finalResumeLink = await getDownloadURL(storageRef);
       } catch {
-        // Storage upload fallback handled via resumeDataUrl / primary Resume Portal
+        // Storage fallback failed; remaining fields still sync
       }
     }
   }
 
+  // Convert candidate photo if uploaded as a File
   if (input.photoFile && !finalPhotoUrl) {
     try {
       const photoData = await fileToDataUrl(input.photoFile);
@@ -158,7 +209,7 @@ export async function submitApplicationToOpsPortal(
     mandateCode: String(input.mandateCode || '').slice(0, 40),
     appliedPosition: String(input.appliedPosition || 'Candidate Application').slice(0, 200),
     candidateName: String(input.candidateName || '').slice(0, 150),
-    mobile: String(input.mobile || '').slice(0, 20),
+    mobile: String(input.mobile || '').slice(0, 30),
     whatsapp: String(input.whatsapp || input.mobile || '').slice(0, 30),
     email: String(input.email || '').slice(0, 150),
     age: String(input.age || '').slice(0, 20),
@@ -173,6 +224,7 @@ export async function submitApplicationToOpsPortal(
     currentCtc: String(input.currentCtc || '').slice(0, 50),
     expectedCtc: String(input.expectedCtc || '').slice(0, 50),
     noticePeriod: String(input.noticePeriod || '').slice(0, 60),
+    reasonForJobChange: String(input.reasonForJobChange || '').slice(0, 500),
     skills: String(input.skills || '').slice(0, 1500),
     careerSummary: String(input.careerSummary || '').slice(0, 4000),
     resumeLink: String(finalResumeLink || '').slice(0, 2000),
