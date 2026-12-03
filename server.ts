@@ -19,6 +19,11 @@ import {
   SEO_ROBOTS_CONTENT,
   SITE_ORIGIN,
 } from './src/utils/jobSeo.ts';
+import {
+  buildSpecialtyFaqSchema,
+  SPECIALTY_PAGES,
+  type SpecialtyPageId,
+} from './src/constants/specialtyLandingData.ts';
 
 dotenv.config();
 
@@ -6498,6 +6503,15 @@ async function startServer() {
     if (clean === 'congratulations') {
       return { page: 'congratulations', jobSlugOrId: null };
     }
+    if (
+      clean === 'doctor-jobs-india' ||
+      clean === 'pharmaceutical-jobs-india' ||
+      clean === 'healthcare-jobs-india' ||
+      clean === 'hire-doctors-and-healthcare-staff' ||
+      clean === 'pharma-recruitment-and-executive-search'
+    ) {
+      return { page: clean, jobSlugOrId: null };
+    }
     return { page: 'home', jobSlugOrId: null };
   }
 
@@ -6523,6 +6537,9 @@ async function startServer() {
         const schema = buildJobPostingSchema(matchedJob, allJobs);
         jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(schema)}</script>`;
       }
+    } else if (page in SPECIALTY_PAGES) {
+      const faqSchema = buildSpecialtyFaqSchema(page as SpecialtyPageId);
+      jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(faqSchema)}</script>`;
     }
 
     const safeTitle = escapeHtmlAttr(title);
@@ -6622,6 +6639,11 @@ async function startServer() {
       { path: '/contact-us', changefreq: 'monthly', priority: '0.75' },
       { path: '/job-seeker-terms', changefreq: 'yearly', priority: '0.5' },
       { path: '/privacy-policy', changefreq: 'yearly', priority: '0.6' },
+      { path: '/doctor-jobs-india', changefreq: 'daily', priority: '0.9' },
+      { path: '/pharmaceutical-jobs-india', changefreq: 'daily', priority: '0.9' },
+      { path: '/healthcare-jobs-india', changefreq: 'daily', priority: '0.9' },
+      { path: '/hire-doctors-and-healthcare-staff', changefreq: 'weekly', priority: '0.85' },
+      { path: '/pharma-recruitment-and-executive-search', changefreq: 'weekly', priority: '0.85' },
       { path: '/register', changefreq: 'monthly', priority: '0.7' },
       { path: '/login', changefreq: 'monthly', priority: '0.6' },
     ];

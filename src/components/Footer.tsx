@@ -19,6 +19,7 @@ import {
   SiteVisitorStats,
   subscribeCumulativeVisitorsFromFirestore,
 } from '../utils/firestorePortal';
+import { SpecialtyPageId } from '../constants/specialtyLandingData';
 import { PORTAL_BRAND_LOGO_SRC } from './Header';
 
 interface FooterProps {
@@ -31,6 +32,7 @@ interface FooterProps {
   onNavigateJobSeekerTerms: () => void;
   onNavigateContactUs: () => void;
   onNavigateReferAndEarn?: () => void;
+  onNavigateSpecialtyPage?: (pageId: SpecialtyPageId) => void;
   onSubmitResume?: () => void;
 }
 
@@ -44,6 +46,7 @@ export function Footer({
   onNavigateJobSeekerTerms,
   onNavigateContactUs,
   onNavigateReferAndEarn,
+  onNavigateSpecialtyPage,
   onSubmitResume,
 }: FooterProps) {
   const [logoError, setLogoError] = useState(false);
@@ -343,6 +346,65 @@ export function Footer({
             </button>
           </div>
         </div>
+
+        {/* Specialized Hiring & Job Pages Strip */}
+        {onNavigateSpecialtyPage && (
+          <div className="py-4 border-b border-white/12 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs sm:text-sm">
+            <span className="font-display font-bold uppercase tracking-wider text-[#F6D574] text-xs">
+              Specialized Sectors:
+            </span>
+            <a
+              href="/doctor-jobs-india"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateSpecialtyPage('doctor-jobs-india');
+              }}
+              className="text-slate-300 hover:text-[#F6D574] font-medium transition-colors"
+            >
+              Doctor Jobs in India
+            </a>
+            <a
+              href="/pharmaceutical-jobs-india"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateSpecialtyPage('pharmaceutical-jobs-india');
+              }}
+              className="text-slate-300 hover:text-[#F6D574] font-medium transition-colors"
+            >
+              Pharmaceutical Jobs in India
+            </a>
+            <a
+              href="/healthcare-jobs-india"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateSpecialtyPage('healthcare-jobs-india');
+              }}
+              className="text-slate-300 hover:text-[#F6D574] font-medium transition-colors"
+            >
+              Healthcare &amp; Hospital Jobs in India
+            </a>
+            <a
+              href="/hire-doctors-and-healthcare-staff"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateSpecialtyPage('hire-doctors-and-healthcare-staff');
+              }}
+              className="text-slate-300 hover:text-[#F6D574] font-medium transition-colors"
+            >
+              Hire Doctors &amp; Healthcare Staff
+            </a>
+            <a
+              href="/pharma-recruitment-and-executive-search"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateSpecialtyPage('pharma-recruitment-and-executive-search');
+              }}
+              className="text-slate-300 hover:text-[#F6D574] font-medium transition-colors"
+            >
+              Pharma Recruitment &amp; Executive Search
+            </a>
+          </div>
+        )}
 
         {/* Footer Bottom Row: Copyright + Language Converter + Cumulative Visitor Counter */}
         <div className="pt-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs text-slate-400">

@@ -124,6 +124,36 @@ export const PAGE_SEO_MAP: Record<PortalPageView, SeoPageConfig> = {
       'Refer qualified Healthcare Pharma, Hospitals, Doctor, Nursing, or Corporate professionals to Vardhman Consultancy Services on Jobsnia.com and earn Rs. 500 upon their successful placement.',
     path: '/refer-and-earn',
   },
+  'doctor-jobs-india': {
+    title: 'Doctor Jobs in India | MBBS & Specialist Vacancies - JobsNia',
+    description:
+      'Doctor jobs across India: MBBS, MD, MS, cardiologist, oncologist, surgeons, specialists and consultants. No charges for candidates.',
+    path: '/doctor-jobs-india',
+  },
+  'pharmaceutical-jobs-india': {
+    title: 'Pharmaceutical Jobs in India | Pharma Vacancies - JobsNia',
+    description:
+      'Pharma jobs across India: medical representative, product manager, QA, QC, regulatory, R&D, plant head, GM, VP. No charges for candidates.',
+    path: '/pharmaceutical-jobs-india',
+  },
+  'healthcare-jobs-india': {
+    title: 'Healthcare & Hospital Jobs in India - JobsNia',
+    description:
+      'Hospital jobs across India: nursing, nursing in-charge, oncology nursing, ICU nursing, hospital administration, clinical staff. No charges for candidates.',
+    path: '/healthcare-jobs-india',
+  },
+  'hire-doctors-and-healthcare-staff': {
+    title: 'Hire Doctors & Healthcare Staff in India - JobsNia',
+    description:
+      'Hire doctors, specialists, nursing and hospital staff anywhere in India. Vardhman Consultancy Services, Jaipur, since 2012.',
+    path: '/hire-doctors-and-healthcare-staff',
+  },
+  'pharma-recruitment-and-executive-search': {
+    title: 'Pharma Recruitment & Executive Search India - JobsNia',
+    description:
+      'Pharmaceutical recruitment and confidential executive search for GM, VP and leadership roles across India. Vardhman Consultancy Services.',
+    path: '/pharma-recruitment-and-executive-search',
+  },
 };
 
 export type JobSlugInput = Pick<JobListing, 'id' | 'title' | 'location'> & {

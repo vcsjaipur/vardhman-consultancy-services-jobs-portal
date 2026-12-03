@@ -1,5 +1,10 @@
 import type { JobListing, PortalPageView } from '../types/portal';
 import {
+  buildSpecialtyFaqSchema,
+  SPECIALTY_PAGES,
+  SpecialtyPageId,
+} from '../constants/specialtyLandingData';
+import {
   BRAND_NAME,
   buildJobPath,
   buildJobPostingSchema,
@@ -67,11 +72,20 @@ export function updateSeoForRoute(options: {
   upsertMetaTag('meta[name="twitter:title"]', 'name', 'twitter:title', title);
   upsertMetaTag('meta[name="twitter:description"]', 'name', 'twitter:description', description);
 
-  // Inject Schema.org JobPosting structured data on every job page for Google for Jobs
+  // Inject Schema.org JobPosting or FAQPage structured data
   const existingScript = document.getElementById('jobsnia-dynamic-jsonld');
 
   if (page === 'job-details' && selectedJob) {
     const schema = buildJobPostingSchema(selectedJob, approvedJobs);
+    const scriptEl = existingScript || document.createElement('script');
+    scriptEl.id = 'jobsnia-dynamic-jsonld';
+    scriptEl.setAttribute('type', 'application/ld+json');
+    scriptEl.textContent = JSON.stringify(schema);
+    if (!existingScript) {
+      document.head.appendChild(scriptEl);
+    }
+  } else if (page in SPECIALTY_PAGES) {
+    const schema = buildSpecialtyFaqSchema(page as SpecialtyPageId);
     const scriptEl = existingScript || document.createElement('script');
     scriptEl.id = 'jobsnia-dynamic-jsonld';
     scriptEl.setAttribute('type', 'application/ld+json');

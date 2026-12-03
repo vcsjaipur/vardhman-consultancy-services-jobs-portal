@@ -60,7 +60,12 @@ export type PortalPageView =
   | 'privacy-policy'
   | 'congratulations'
   | 'vcs-insights'
-  | 'refer-and-earn';
+  | 'refer-and-earn'
+  | 'doctor-jobs-india'
+  | 'pharmaceutical-jobs-india'
+  | 'healthcare-jobs-india'
+  | 'hire-doctors-and-healthcare-staff'
+  | 'pharma-recruitment-and-executive-search';
 
 export interface CongratulationsContext {
   type: 'register' | 'apply';

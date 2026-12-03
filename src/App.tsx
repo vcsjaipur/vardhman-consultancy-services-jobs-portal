@@ -25,10 +25,15 @@ import { ReferAndEarnPage } from './components/ReferAndEarnPage';
 import { RegisterPage } from './components/RegisterPage';
 import { SearchJobsPage } from './components/SearchJobsPage';
 import { SkillTestModal } from './components/SkillTestModal';
+import { SpecialtyLandingPage } from './components/SpecialtyLandingPage';
 import { VcsInsightsPage } from './components/VcsInsightsPage';
 import { WhyChooseSection } from './components/WhyChooseSection';
 import { CompanySection } from './components/CompanySection';
 import { OfflineBanner } from './components/OfflineBanner';
+import {
+  SPECIALTY_PAGES,
+  SpecialtyPageId,
+} from './constants/specialtyLandingData';
 import {
   AdminErrorNotification,
   CandidateProfile,
@@ -237,6 +242,15 @@ function parseRouteFromHash(): {
   if (clean === 'vcs-insights' || clean.startsWith('vcs-insights?')) {
     return { page: 'vcs-insights', jobId: null };
   }
+  if (
+    clean === 'doctor-jobs-india' ||
+    clean === 'pharmaceutical-jobs-india' ||
+    clean === 'healthcare-jobs-india' ||
+    clean === 'hire-doctors-and-healthcare-staff' ||
+    clean === 'pharma-recruitment-and-executive-search'
+  ) {
+    return { page: clean, jobId: null };
+  }
   if (rawHash.startsWith('#job/')) {
     const id = decodeURIComponent(rawHash.slice('#job/'.length));
     return { page: 'job-details', jobId: id || null, jobSlug: id || null };
@@ -330,6 +344,15 @@ function parseRouteFromHash(): {
   }
   if (cleanPath === 'admin-dashboard' || cleanPath === 'admin') {
     return { page: 'admin-dashboard', jobId: null };
+  }
+  if (
+    cleanPath === 'doctor-jobs-india' ||
+    cleanPath === 'pharmaceutical-jobs-india' ||
+    cleanPath === 'healthcare-jobs-india' ||
+    cleanPath === 'hire-doctors-and-healthcare-staff' ||
+    cleanPath === 'pharma-recruitment-and-executive-search'
+  ) {
+    return { page: cleanPath, jobId: null };
   }
   if (window.location.pathname.startsWith('/job/')) {
     const rawId = window.location.pathname.slice('/job/'.length).replace(/\/+$/, '');
@@ -1283,7 +1306,8 @@ export default function App() {
       | 'privacy-policy'
       | 'congratulations'
       | 'vcs-insights'
-      | 'refer-and-earn',
+      | 'refer-and-earn'
+      | SpecialtyPageId,
     routeTarget: string
   ) => {
     setCurrentPage(page);
@@ -1393,6 +1417,17 @@ export default function App() {
 
   const handleNavigateReferAndEarn = () => {
     navigateToHashPage('refer-and-earn', '#refer-and-earn');
+  };
+
+  const handleNavigateSpecialtyPage = (pageId: SpecialtyPageId) => {
+    if (
+      pageId === 'doctor-jobs-india' ||
+      pageId === 'pharmaceutical-jobs-india' ||
+      pageId === 'healthcare-jobs-india'
+    ) {
+      void loadApprovedJobs();
+    }
+    navigateToHashPage(pageId, `/${pageId}`);
   };
 
   const handleNavigateBuildResume = () => {
@@ -1896,6 +1931,7 @@ export default function App() {
         onPostJobAction={handlePostJobAction}
         onNavigateContactUs={handleNavigateContactUs}
         onNavigateReferAndEarn={handleNavigateReferAndEarn}
+        onNavigateSpecialtyPage={handleNavigateSpecialtyPage}
         onLogout={handleLogout}
         onOpenModal={handleOpenPortalActionModal}
       />
@@ -2224,6 +2260,25 @@ export default function App() {
             onNavigateLogin={() => handleNavigateLogin('candidate')}
           />
         )}
+
+        {currentPage in SPECIALTY_PAGES && (
+          <SpecialtyLandingPage
+            pageId={currentPage as SpecialtyPageId}
+            jobs={approvedJobs}
+            isLoadingJobs={isLoadingPublicJobs}
+            candidate={candidate}
+            savedJobIds={savedJobIds}
+            onToggleSaveJob={handleToggleSaveJob}
+            onSelectJob={handleSelectJob}
+            onApplyJob={handleApplyForJob}
+            onFilterByKeyword={handleFilterHomeByKeyword}
+            onNavigateSearchJobs={handleNavigateSearchJobs}
+            onPostJobAction={handlePostJobAction}
+            onEmployerLogin={() => handleNavigateLogin('employer')}
+            onOpenModal={handleOpenPortalActionModal}
+            onBackHome={() => navigateToHome()}
+          />
+        )}
       </main>
 
       <Footer
@@ -2236,6 +2291,7 @@ export default function App() {
         onNavigateJobSeekerTerms={handleNavigateJobSeekerTerms}
         onNavigateContactUs={handleNavigateContactUs}
         onNavigateReferAndEarn={handleNavigateReferAndEarn}
+        onNavigateSpecialtyPage={handleNavigateSpecialtyPage}
         onSubmitResume={handleUploadResumeAction}
       />
 

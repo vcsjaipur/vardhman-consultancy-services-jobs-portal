@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Briefcase,
+  ChevronDown,
   Gift,
   LayoutDashboard,
   Layers,
@@ -14,6 +15,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { SpecialtyPageId } from '../constants/specialtyLandingData';
 import { CandidateProfile, PortalModalType, PortalPageView } from '../types/portal';
 
 interface HeaderProps {
@@ -39,6 +41,7 @@ interface HeaderProps {
   onPostJobAction: () => void;
   onNavigateContactUs: () => void;
   onNavigateReferAndEarn?: () => void;
+  onNavigateSpecialtyPage?: (pageId: SpecialtyPageId) => void;
   onLogout: () => void;
   onOpenModal: (modal: PortalModalType) => void;
 }
@@ -59,10 +62,35 @@ export function Header({
   onPostJobAction,
   onNavigateContactUs,
   onNavigateReferAndEarn,
+  onNavigateSpecialtyPage,
   onLogout,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [specialtiesOpen, setSpecialtiesOpen] = useState(false);
   const [logoError, setLogoError] = useState(false);
+  const specialtiesMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        specialtiesMenuRef.current &&
+        !specialtiesMenuRef.current.contains(event.target as Node)
+      ) {
+        setSpecialtiesOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSpecialtiesOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, []);
 
   const isEmployer = candidate?.role === 'employer';
   const isAdmin = candidate?.role === 'admin';
@@ -73,9 +101,23 @@ export function Header({
     currentPage === 'employer-dashboard' ||
     currentPage === 'admin-dashboard';
 
+  const isSpecialtyActive =
+    currentPage === 'doctor-jobs-india' ||
+    currentPage === 'pharmaceutical-jobs-india' ||
+    currentPage === 'healthcare-jobs-india' ||
+    currentPage === 'hire-doctors-and-healthcare-staff' ||
+    currentPage === 'pharma-recruitment-and-executive-search';
+
   const handleMobileItemClick = (action: () => void) => {
     setMobileMenuOpen(false);
+    setSpecialtiesOpen(false);
     action();
+  };
+
+  const handleSpecialtyNavClick = (pageId: SpecialtyPageId) => {
+    setSpecialtiesOpen(false);
+    setMobileMenuOpen(false);
+    onNavigateSpecialtyPage?.(pageId);
   };
 
   return (
@@ -156,6 +198,100 @@ export function Header({
               >
                 Contact
               </button>
+
+              {onNavigateSpecialtyPage && (
+                <div ref={specialtiesMenuRef} className="relative">
+                  <button
+                    type="button"
+                    aria-expanded={specialtiesOpen}
+                    aria-haspopup="menu"
+                    onClick={() => setSpecialtiesOpen((prev) => !prev)}
+                    className={`px-3 py-2 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer border-b-2 inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#062856] rounded-t-sm ${
+                      isSpecialtyActive
+                        ? 'text-[#062856] border-[#D4AF37]'
+                        : 'text-slate-600 hover:text-[#062856] border-transparent hover:border-[#D4AF37]'
+                    }`}
+                  >
+                    <span>Specialties</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${specialtiesOpen ? 'rotate-180' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {specialtiesOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Specialized Job and Hiring Pages"
+                      className="absolute left-0 top-full mt-2 w-80 rounded-xl bg-white border border-slate-200 shadow-xl py-2 z-50"
+                    >
+                      <p className="px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#9A6F04]">
+                        For Job Seekers (Free)
+                      </p>
+                      <a
+                        href="/doctor-jobs-india"
+                        role="menuitem"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          handleSpecialtyNavClick('doctor-jobs-india');
+                        }}
+                        className="block px-4 py-2 text-sm font-semibold text-[#062856] hover:bg-slate-50 hover:text-[#9A6F04] transition-colors"
+                      >
+                        Doctor Jobs in India
+                      </a>
+                      <a
+                        href="/pharmaceutical-jobs-india"
+                        role="menuitem"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          handleSpecialtyNavClick('pharmaceutical-jobs-india');
+                        }}
+                        className="block px-4 py-2 text-sm font-semibold text-[#062856] hover:bg-slate-50 hover:text-[#9A6F04] transition-colors"
+                      >
+                        Pharmaceutical Jobs in India
+                      </a>
+                      <a
+                        href="/healthcare-jobs-india"
+                        role="menuitem"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          handleSpecialtyNavClick('healthcare-jobs-india');
+                        }}
+                        className="block px-4 py-2 text-sm font-semibold text-[#062856] hover:bg-slate-50 hover:text-[#9A6F04] transition-colors"
+                      >
+                        Healthcare &amp; Hospital Jobs in India
+                      </a>
+
+                      <div className="my-1.5 border-t border-slate-100" />
+                      <p className="px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#9A6F04]">
+                        For Hospitals &amp; Companies
+                      </p>
+                      <a
+                        href="/hire-doctors-and-healthcare-staff"
+                        role="menuitem"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          handleSpecialtyNavClick('hire-doctors-and-healthcare-staff');
+                        }}
+                        className="block px-4 py-2 text-sm font-semibold text-[#062856] hover:bg-slate-50 hover:text-[#9A6F04] transition-colors"
+                      >
+                        Hire Doctors &amp; Healthcare Staff
+                      </a>
+                      <a
+                        href="/pharma-recruitment-and-executive-search"
+                        role="menuitem"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          handleSpecialtyNavClick('pharma-recruitment-and-executive-search');
+                        }}
+                        className="block px-4 py-2 text-sm font-semibold text-[#062856] hover:bg-slate-50 hover:text-[#9A6F04] transition-colors"
+                      >
+                        Pharma Recruitment &amp; Executive Search
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {onNavigateReferAndEarn && (
                 <button
@@ -331,6 +467,66 @@ export function Header({
                   <Gift className="w-4 h-4 text-[#00897B]" aria-hidden="true" />
                   <span>Refer &amp; Earn Rs. 500</span>
                 </button>
+              )}
+
+              {onNavigateSpecialtyPage && (
+                <div className="col-span-2 pt-2 border-t border-slate-100 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A6F04] px-1">
+                    Specialties &amp; Hiring Solutions
+                  </p>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <a
+                      href="/doctor-jobs-india"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleSpecialtyNavClick('doctor-jobs-india');
+                      }}
+                      className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-[#062856] font-semibold text-xs flex items-center"
+                    >
+                      Doctor Jobs in India
+                    </a>
+                    <a
+                      href="/pharmaceutical-jobs-india"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleSpecialtyNavClick('pharmaceutical-jobs-india');
+                      }}
+                      className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-[#062856] font-semibold text-xs flex items-center"
+                    >
+                      Pharmaceutical Jobs in India
+                    </a>
+                    <a
+                      href="/healthcare-jobs-india"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleSpecialtyNavClick('healthcare-jobs-india');
+                      }}
+                      className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-[#062856] font-semibold text-xs flex items-center"
+                    >
+                      Healthcare &amp; Hospital Jobs in India
+                    </a>
+                    <a
+                      href="/hire-doctors-and-healthcare-staff"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleSpecialtyNavClick('hire-doctors-and-healthcare-staff');
+                      }}
+                      className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-[#062856] font-semibold text-xs flex items-center"
+                    >
+                      Hire Doctors &amp; Healthcare Staff
+                    </a>
+                    <a
+                      href="/pharma-recruitment-and-executive-search"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleSpecialtyNavClick('pharma-recruitment-and-executive-search');
+                      }}
+                      className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-[#062856] font-semibold text-xs flex items-center"
+                    >
+                      Pharma Recruitment &amp; Executive Search
+                    </a>
+                  </div>
+                </div>
               )}
             </div>
 
