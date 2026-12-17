@@ -336,13 +336,15 @@ export function findJobBySlugOrId<T extends JobSlugInput>(
 }
 
 function toIsoDateOrToday(raw?: string): string {
+  const todayIso = new Date().toISOString().split('T')[0];
   if (raw) {
     const parsed = Date.parse(raw);
     if (!Number.isNaN(parsed)) {
-      return new Date(parsed).toISOString().split('T')[0];
+      const iso = new Date(parsed).toISOString().split('T')[0];
+      return iso > todayIso ? todayIso : iso;
     }
   }
-  return new Date().toISOString().split('T')[0];
+  return todayIso;
 }
 
 function mapEmploymentType(jobType?: string): string {
@@ -354,9 +356,115 @@ function mapEmploymentType(jobType?: string): string {
   return 'FULL_TIME';
 }
 
+const CITY_TO_INDIAN_STATE: Record<string, string> = {
+  jaipur: 'Rajasthan',
+  udaipur: 'Rajasthan',
+  jodhpur: 'Rajasthan',
+  kota: 'Rajasthan',
+  ajmer: 'Rajasthan',
+  bikaner: 'Rajasthan',
+  alwar: 'Rajasthan',
+  bhilwara: 'Rajasthan',
+  mumbai: 'Maharashtra',
+  pune: 'Maharashtra',
+  nagpur: 'Maharashtra',
+  thane: 'Maharashtra',
+  'navi mumbai': 'Maharashtra',
+  nashik: 'Maharashtra',
+  aurangabad: 'Maharashtra',
+  kolhapur: 'Maharashtra',
+  ahmedabad: 'Gujarat',
+  vadodara: 'Gujarat',
+  baroda: 'Gujarat',
+  surat: 'Gujarat',
+  rajkot: 'Gujarat',
+  ankleshwar: 'Gujarat',
+  vapi: 'Gujarat',
+  gandhinagar: 'Gujarat',
+  delhi: 'Delhi',
+  'new delhi': 'Delhi',
+  'delhi ncr': 'Delhi',
+  gurugram: 'Haryana',
+  gurgaon: 'Haryana',
+  faridabad: 'Haryana',
+  ambala: 'Haryana',
+  panchkula: 'Haryana',
+  hisar: 'Haryana',
+  rohtak: 'Haryana',
+  noida: 'Uttar Pradesh',
+  'greater noida': 'Uttar Pradesh',
+  ghaziabad: 'Uttar Pradesh',
+  lucknow: 'Uttar Pradesh',
+  kanpur: 'Uttar Pradesh',
+  agra: 'Uttar Pradesh',
+  varanasi: 'Uttar Pradesh',
+  meerut: 'Uttar Pradesh',
+  prayagraj: 'Uttar Pradesh',
+  bengaluru: 'Karnataka',
+  bangalore: 'Karnataka',
+  mysuru: 'Karnataka',
+  mysore: 'Karnataka',
+  mangaluru: 'Karnataka',
+  mangalore: 'Karnataka',
+  hubli: 'Karnataka',
+  hyderabad: 'Telangana',
+  secunderabad: 'Telangana',
+  warangal: 'Telangana',
+  chennai: 'Tamil Nadu',
+  coimbatore: 'Tamil Nadu',
+  madurai: 'Tamil Nadu',
+  salem: 'Tamil Nadu',
+  trichy: 'Tamil Nadu',
+  kolkata: 'West Bengal',
+  siliguri: 'West Bengal',
+  durgapur: 'West Bengal',
+  baddi: 'Himachal Pradesh',
+  solan: 'Himachal Pradesh',
+  shimla: 'Himachal Pradesh',
+  'paonta sahib': 'Himachal Pradesh',
+  indore: 'Madhya Pradesh',
+  bhopal: 'Madhya Pradesh',
+  gwalior: 'Madhya Pradesh',
+  jabalpur: 'Madhya Pradesh',
+  chandigarh: 'Chandigarh',
+  mohali: 'Punjab',
+  ludhiana: 'Punjab',
+  amritsar: 'Punjab',
+  jalandhar: 'Punjab',
+  patiala: 'Punjab',
+  dehradun: 'Uttarakhand',
+  haridwar: 'Uttarakhand',
+  roorkee: 'Uttarakhand',
+  rudrapur: 'Uttarakhand',
+  sikkim: 'Sikkim',
+  gangtok: 'Sikkim',
+  goa: 'Goa',
+  panaji: 'Goa',
+  kochi: 'Kerala',
+  ernakulam: 'Kerala',
+  thiruvananthapuram: 'Kerala',
+  kozhikode: 'Kerala',
+  bhubaneswar: 'Odisha',
+  cuttack: 'Odisha',
+  patna: 'Bihar',
+  ranchi: 'Jharkhand',
+  jamshedpur: 'Jharkhand',
+  raipur: 'Chhattisgarh',
+  bilaspur: 'Chhattisgarh',
+  guwahati: 'Assam',
+  visakhapatnam: 'Andhra Pradesh',
+  vijayawada: 'Andhra Pradesh',
+  tirupati: 'Andhra Pradesh',
+  jammu: 'Jammu and Kashmir',
+  srinagar: 'Jammu and Kashmir',
+};
+
+const INDIAN_STATE_NAMES = new Set(Object.values(CITY_TO_INDIAN_STATE).map((s) => s.toLowerCase()));
+
 function parseJobLocations(rawLocation?: string): {
   places: Array<Record<string, unknown>>;
   isRemote: boolean;
+  isPanIndia: boolean;
 } {
   const cleanLocation = String(rawLocation || 'Jaipur, Rajasthan').trim();
   const lower = cleanLocation.toLowerCase();
@@ -364,15 +472,31 @@ function parseJobLocations(rawLocation?: string): {
     lower.includes('remote') ||
     lower.includes('work from home') ||
     lower.includes('wfh');
+  const isPanIndia =
+    lower.includes('pan india') ||
+    lower.includes('all india') ||
+    lower.includes('across india') ||
+    lower.includes('anywhere in india');
 
   const rawSegments = cleanLocation
     .split(/[,|/;]+/)
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter((seg) => {
+      if (!seg) return false;
+      const l = seg.toLowerCase();
+      if (l === 'india' || l === 'pan india' || l === 'all india' || l === 'across india') {
+        return false;
+      }
+      return true;
+    });
 
   const uniqueCities: string[] = [];
   for (const seg of rawSegments) {
     const norm = seg.toLowerCase();
+    // Skip standalone state names if we already have a city or will resolve state via lookup
+    if (INDIAN_STATE_NAMES.has(norm) && rawSegments.length > 1) {
+      continue;
+    }
     if (!uniqueCities.some((c) => c.toLowerCase() === norm)) {
       uniqueCities.push(seg);
     }
@@ -383,17 +507,23 @@ function parseJobLocations(rawLocation?: string): {
     citiesToEmit.push('Jaipur');
   }
 
-  const places = citiesToEmit.map((city) => ({
-    '@type': 'Place',
-    address: {
+  const places = citiesToEmit.map((city) => {
+    const state = CITY_TO_INDIAN_STATE[city.toLowerCase()];
+    const address: Record<string, string> = {
       '@type': 'PostalAddress',
       addressLocality: city,
-      addressRegion: 'India',
       addressCountry: 'IN',
-    },
-  }));
+    };
+    if (state) {
+      address.addressRegion = state;
+    }
+    return {
+      '@type': 'Place',
+      address,
+    };
+  });
 
-  return { places, isRemote };
+  return { places, isRemote, isPanIndia };
 }
 
 function parseBaseSalarySchema(
@@ -411,11 +541,13 @@ function parseBaseSalarySchema(
     return undefined;
   }
 
-  const matches = text.match(/\d+(?:[.,]\d+)?/g);
+  // Strip thousand/lakh grouping commas (e.g., "1,20,000" -> "120000") before matching numbers
+  const normalizedDigits = text.replace(/(?<=\d),(?=\d)/g, '');
+  const matches = normalizedDigits.match(/\d+(?:\.\d+)?/g);
   if (!matches || matches.length === 0) return undefined;
 
   const numbers = matches
-    .map((m) => Number(m.replace(/,/g, '')))
+    .map((m) => Number(m))
     .filter((n) => Number.isFinite(n) && n > 0);
   if (numbers.length === 0) return undefined;
 
@@ -469,6 +601,94 @@ function parseBaseSalarySchema(
   };
 }
 
+function escapeHtmlForSchema(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildHtmlJobDescription(job: JobListing, cleanLocation: string): string {
+  const baseDesc = (job.description || job.jobDescription || '').trim();
+  const paragraphs = (
+    baseDesc ||
+    `${job.title} opening (${job.experience || 'Relevant Experience'}) in ${cleanLocation}.`
+  )
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => `<p>${escapeHtmlForSchema(p).replace(/\n/g, '<br />')}</p>`);
+
+  const bulletItems: string[] = [];
+  if (job.designation && job.designation !== job.title) {
+    bulletItems.push(`<li><strong>Designation:</strong> ${escapeHtmlForSchema(job.designation)}</li>`);
+  }
+  bulletItems.push(`<li><strong>Location:</strong> ${escapeHtmlForSchema(cleanLocation)}</li>`);
+  if (job.qualification && job.qualification.trim()) {
+    bulletItems.push(
+      `<li><strong>Qualification:</strong> ${escapeHtmlForSchema(job.qualification.trim())}</li>`
+    );
+  }
+  if (job.experience && job.experience.trim()) {
+    bulletItems.push(
+      `<li><strong>Experience Required:</strong> ${escapeHtmlForSchema(job.experience.trim())}</li>`
+    );
+  }
+  if (job.salary && job.salary.trim()) {
+    bulletItems.push(
+      `<li><strong>Salary / CTC:</strong> ${escapeHtmlForSchema(job.salary.trim())}</li>`
+    );
+  }
+  if (Array.isArray(job.skills) && job.skills.length > 0) {
+    bulletItems.push(
+      `<li><strong>Key Skills:</strong> ${escapeHtmlForSchema(job.skills.join(', '))}</li>`
+    );
+  }
+
+  return [
+    ...paragraphs,
+    `<ul>${bulletItems.join('')}</ul>`,
+    '<p><strong>100% Free Placement:</strong> No charges for candidates. Apply online directly through Jobsnia.com by Vardhman Consultancy Services (Jaipur, Est. 2012).</p>',
+  ].join('');
+}
+
+function parseExperienceRequirements(
+  rawExperience?: string
+): Record<string, unknown> | undefined {
+  const text = String(rawExperience || '').trim();
+  if (!text) return undefined;
+  const lower = text.toLowerCase();
+  if (lower.includes('fresher') && !/[1-9]/.test(lower)) {
+    return {
+      '@type': 'OccupationalExperienceRequirements',
+      monthsOfExperience: 0,
+    };
+  }
+  const match = text.match(/\d+(?:\.\d+)?/);
+  if (!match) return undefined;
+  const val = Number(match[0]);
+  if (!Number.isFinite(val) || val < 0) return undefined;
+  const months = lower.includes('month') ? Math.round(val) : Math.round(val * 12);
+  return {
+    '@type': 'OccupationalExperienceRequirements',
+    monthsOfExperience: months,
+  };
+}
+
+function inferJobIndustry(job: JobListing): string {
+  const text = `${job.title} ${job.designation} ${job.qualification} ${job.skills.join(' ')} ${job.description}`.toLowerCase();
+  if (/(doctor|mbbs|md |ms |dnb|cardiolog|oncolog|radiolog|patholog|surgeon|physician|bams|bhms|dentist)/.test(text)) {
+    return 'Medical & Healthcare';
+  }
+  if (/(nurse|nursing|hospital|icu|nic|picu|ot tech|paramedical|nabh|pharmacist|physiotherap)/.test(text)) {
+    return 'Hospital & Healthcare Services';
+  }
+  if (/(pharma|medical rep|qa |qc |gmp|regulatory|formulation|b\.?pharm|m\.?pharm|plant head|r&d)/.test(text)) {
+    return 'Pharmaceuticals & Life Sciences';
+  }
+  return 'Executive Recruitment & Corporate';
+}
+
 export function buildJobPostingSchema(
   job: JobListing,
   allJobs?: readonly JobListing[]
@@ -476,39 +696,28 @@ export function buildJobPostingSchema(
   const datePosted = toIsoDateOrToday(job.createdAt || job.postedAt);
   const postedMs = Date.parse(datePosted);
   const fallbackExpiryMs = Math.max(postedMs, Date.now()) + 60 * 24 * 60 * 60 * 1000;
-  const fallbackValidThrough = new Date(fallbackExpiryMs).toISOString().split('T')[0];
+  const fallbackValidThroughDate = new Date(fallbackExpiryMs).toISOString().split('T')[0];
 
   const parsedLastDate =
     job.lastDateToApply && !Number.isNaN(Date.parse(job.lastDateToApply))
-      ? toIsoDateOrToday(job.lastDateToApply)
+      ? new Date(Date.parse(job.lastDateToApply)).toISOString().split('T')[0]
       : '';
-  const validThrough =
+  const validThroughDate =
     parsedLastDate && Date.parse(parsedLastDate) >= postedMs
       ? parsedLastDate
-      : fallbackValidThrough;
+      : fallbackValidThroughDate;
+  const validThrough = `${validThroughDate}T23:59:59+05:30`;
 
   const cleanLocation = (job.location || 'Jaipur, Rajasthan').trim();
-  const { places, isRemote } = parseJobLocations(cleanLocation);
+  const { places, isRemote, isPanIndia } = parseJobLocations(cleanLocation);
   const canonicalUrl = buildJobCanonicalUrl(job, allJobs);
-
-  const baseDesc = (job.description || job.jobDescription || '').trim();
-  const detailParts = [
-    baseDesc ||
-      `${job.title} opening (${job.experience || 'Relevant Experience'}) in ${cleanLocation}.`,
-    job.qualification ? `Qualification: ${job.qualification}` : '',
-    job.experience ? `Experience Required: ${job.experience}` : '',
-    job.salary ? `Salary / CTC: ${job.salary}` : '',
-    Array.isArray(job.skills) && job.skills.length > 0
-      ? `Key Skills: ${job.skills.join(', ')}`
-      : '',
-    'Apply 100% free online through Jobsnia.com — Vardhman Consultancy Services (Est. 2012).',
-  ].filter(Boolean);
+  const openingsCount = Math.max(1, Number(job.openings ?? job.openingsCount ?? 1) || 1);
 
   const schema: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': 'JobPosting',
     title: job.title,
-    description: detailParts.join('\n\n'),
+    description: buildHtmlJobDescription(job, cleanLocation),
     identifier: {
       '@type': 'PropertyValue',
       name: 'Jobsnia.com',
@@ -517,6 +726,8 @@ export function buildJobPostingSchema(
     datePosted,
     validThrough,
     employmentType: mapEmploymentType(job.jobType),
+    industry: inferJobIndustry(job),
+    totalJobOpenings: openingsCount,
     directApply: true,
     hiringOrganization: {
       '@type': 'Organization',
@@ -530,6 +741,8 @@ export function buildJobPostingSchema(
 
   if (isRemote) {
     schema.jobLocationType = 'TELECOMMUTE';
+  }
+  if (isRemote || isPanIndia) {
     schema.applicantLocationRequirements = {
       '@type': 'Country',
       name: 'India',
@@ -549,9 +762,60 @@ export function buildJobPostingSchema(
     schema.qualifications = job.qualification.trim();
   }
 
-  if (job.experience && job.experience.trim()) {
-    schema.experienceRequirements = job.experience.trim();
+  const expReq = parseExperienceRequirements(job.experience);
+  if (expReq) {
+    schema.experienceRequirements = expReq;
   }
 
   return schema;
 }
+
+export function buildJobBreadcrumbSchema(
+  job: JobListing,
+  allJobs?: readonly JobListing[]
+): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      {
+        '@type': 'ListItem',
+        position: 1,
+        name: 'Home',
+        item: `${SITE_ORIGIN}/`,
+      },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'Search Jobs',
+        item: `${SITE_ORIGIN}/search-jobs`,
+      },
+      {
+        '@type': 'ListItem',
+        position: 3,
+        name: job.title,
+        item: buildJobCanonicalUrl(job, allJobs),
+      },
+    ],
+  };
+}
+
+export function buildJobListSchema(
+  jobs: readonly JobListing[],
+  allJobs: readonly JobListing[] = jobs,
+  listName = 'Verified Jobs in India — Jobsnia.com'
+): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name: listName,
+    numberOfItems: jobs.length,
+    itemListElement: jobs.slice(0, 50).map((job, idx) => ({
+      '@type': 'ListItem',
+      position: idx + 1,
+      name: `${job.title} — ${job.location || 'India'}`,
+      url: buildJobCanonicalUrl(job, allJobs),
+    })),
+  };
+}
+

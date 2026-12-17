@@ -11,7 +11,10 @@ import type { JobListing, PortalPageView } from './src/types/portal.ts';
 import {
   BRAND_NAME,
   buildBaseJobSlug,
+  buildJobBreadcrumbSchema,
   buildJobCanonicalUrl,
+  buildJobListSchema,
+  buildJobPath,
   buildJobPostingSchema,
   findJobBySlugOrId,
   getJobSlug,
@@ -21,6 +24,7 @@ import {
 } from './src/utils/jobSeo.ts';
 import {
   buildSpecialtyFaqSchema,
+  filterJobsForSpecialtyPage,
   SPECIALTY_PAGES,
   type SpecialtyPageId,
 } from './src/constants/specialtyLandingData.ts';
@@ -6515,6 +6519,81 @@ async function startServer() {
     return { page: 'home', jobSlugOrId: null };
   }
 
+  function stripJsonLdContext(node: Record<string, unknown>): Record<string, unknown> {
+    const { ['@context']: _ignored, ...rest } = node;
+    return rest;
+  }
+
+  function escapeHtmlText(str: string): string {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function buildNoscriptJobHtml(job: JobListing, allJobs: JobListing[]): string {
+    const cleanLocation = (job.location || 'Jaipur, Rajasthan').trim();
+    const desc = (job.description || job.jobDescription || '').trim();
+    const paragraphs = desc
+      ? desc
+          .split(/\n{2,}/)
+          .map((p) => `<p>${escapeHtmlText(p.trim()).replace(/\n/g, '<br />')}</p>`)
+          .join('')
+      : `<p>${escapeHtmlText(job.title)} opening in ${escapeHtmlText(cleanLocation)}.</p>`;
+    const skillsHtml =
+      Array.isArray(job.skills) && job.skills.length > 0
+        ? `<p><strong>Key Skills:</strong> ${escapeHtmlText(job.skills.join(', '))}</p>`
+        : '';
+    const canonicalPath = buildJobPath(job, allJobs);
+
+    return `\n    <noscript><main style="max-width:860px;margin:24px auto;padding:16px;font-family:sans-serif">
+      <h1>${escapeHtmlText(job.title)} Job in ${escapeHtmlText(cleanLocation)}</h1>
+      <p><strong>Organization:</strong> Vardhman Consultancy Services (Jobsnia.com)</p>
+      <p><strong>Location:</strong> ${escapeHtmlText(cleanLocation)} | <strong>Experience:</strong> ${escapeHtmlText(job.experience || 'Open')} | <strong>Salary:</strong> ${escapeHtmlText(job.salary || 'Competitive')}</p>
+      ${job.qualification ? `<p><strong>Qualification:</strong> ${escapeHtmlText(job.qualification)}</p>` : ''}
+      ${paragraphs}
+      ${skillsHtml}
+      <p>No charges for candidates. Apply free via <a href="${escapeHtmlText(canonicalPath)}">Jobsnia.com</a>.</p>
+      <nav aria-label="Job categories">
+        <a href="/search-jobs">All Jobs in India</a> |
+        <a href="/doctor-jobs-india">Doctor Jobs in India</a> |
+        <a href="/pharmaceutical-jobs-india">Pharmaceutical Jobs in India</a> |
+        <a href="/healthcare-jobs-india">Healthcare &amp; Hospital Jobs in India</a>
+      </nav>
+    </main></noscript>`;
+  }
+
+  function buildNoscriptJobLinksHtml(
+    heading: string,
+    jobs: JobListing[],
+    allJobs: JobListing[]
+  ): string {
+    const itemsHtml = jobs
+      .slice(0, 50)
+      .map((job) => {
+        const href = buildJobPath(job, allJobs);
+        const loc = job.location || 'India';
+        const exp = job.experience ? ` (${job.experience})` : '';
+        return `<li><a href="${escapeHtmlText(href)}">${escapeHtmlText(job.title)} — ${escapeHtmlText(loc)}${escapeHtmlText(exp)}</a></li>`;
+      })
+      .join('');
+    return `\n    <noscript><section style="max-width:860px;margin:24px auto;padding:16px;font-family:sans-serif">
+      <h1>${escapeHtmlText(heading)}</h1>
+      <p>Verified openings across India by Vardhman Consultancy Services (Est. 2012). No charges for candidates.</p>
+      ${itemsHtml ? `<ul>${itemsHtml}</ul>` : ''}
+      <nav aria-label="Specialty job sectors">
+        <a href="/search-jobs">Browse All Jobs</a> |
+        <a href="/doctor-jobs-india">Doctor Jobs</a> |
+        <a href="/pharmaceutical-jobs-india">Pharmaceutical Jobs</a> |
+        <a href="/healthcare-jobs-india">Healthcare &amp; Nursing Jobs</a> |
+        <a href="/hire-doctors-and-healthcare-staff">Hire Doctors &amp; Hospital Staff</a> |
+        <a href="/pharma-recruitment-and-executive-search">Pharma Executive Search</a>
+      </nav>
+    </section></noscript>`;
+  }
+
   function injectSeoIntoHtml(
     html: string,
     reqPath: string,
@@ -6526,7 +6605,9 @@ async function startServer() {
     let title = baseCfg.title;
     let description = baseCfg.description;
     let canonicalUrl = `${SITE_ORIGIN}${baseCfg.path}`;
+    let robotsContent = SEO_ROBOTS_CONTENT;
     let jobSchemaScript = '';
+    let noscriptBodyHtml = '';
 
     if (page === 'job-details' && jobSlugOrId) {
       const matchedJob = findJobBySlugOrId(allJobs, jobSlugOrId);
@@ -6534,12 +6615,80 @@ async function startServer() {
         title = `${matchedJob.title} Job in ${matchedJob.location || 'India'} | Jobsnia.com`;
         description = `Apply free for ${matchedJob.title} (${matchedJob.experience || 'Open Experience'}, ${matchedJob.salary || 'Competitive Salary'}) in ${matchedJob.location || 'India'} on Jobsnia.com — Vardhman Consultancy Services.`;
         canonicalUrl = buildJobCanonicalUrl(matchedJob, allJobs);
-        const schema = buildJobPostingSchema(matchedJob, allJobs);
-        jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(schema)}</script>`;
+        const graphSchema = {
+          '@context': 'https://schema.org',
+          '@graph': [
+            stripJsonLdContext(buildJobPostingSchema(matchedJob, allJobs)),
+            stripJsonLdContext(buildJobBreadcrumbSchema(matchedJob, allJobs)),
+          ],
+        };
+        jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(graphSchema)}</script>`;
+        noscriptBodyHtml = buildNoscriptJobHtml(matchedJob, allJobs);
+      } else if (allJobs.length > 0) {
+        title = 'Job Closed or Not Available | Jobsnia.com';
+        description =
+          'This job opening is closed or no longer available. Explore active doctor, pharmaceutical, healthcare, and corporate jobs across India on Jobsnia.com.';
+        robotsContent = 'noindex, follow';
+        noscriptBodyHtml = buildNoscriptJobLinksHtml(
+          'Active Verified Jobs Across India — Jobsnia.com',
+          allJobs,
+          allJobs
+        );
       }
     } else if (page in SPECIALTY_PAGES) {
-      const faqSchema = buildSpecialtyFaqSchema(page as SpecialtyPageId);
-      jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(faqSchema)}</script>`;
+      const specialtyId = page as SpecialtyPageId;
+      const faqSchema = buildSpecialtyFaqSchema(specialtyId);
+      if (
+        specialtyId === 'doctor-jobs-india' ||
+        specialtyId === 'pharmaceutical-jobs-india' ||
+        specialtyId === 'healthcare-jobs-india'
+      ) {
+        const matchedJobs = filterJobsForSpecialtyPage(allJobs, specialtyId);
+        if (matchedJobs.length > 0) {
+          const listSchema = buildJobListSchema(
+            matchedJobs,
+            allJobs,
+            SPECIALTY_PAGES[specialtyId].h1
+          );
+          const graphSchema = {
+            '@context': 'https://schema.org',
+            '@graph': [stripJsonLdContext(faqSchema), stripJsonLdContext(listSchema)],
+          };
+          jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(graphSchema)}</script>`;
+          noscriptBodyHtml = buildNoscriptJobLinksHtml(
+            SPECIALTY_PAGES[specialtyId].h1,
+            matchedJobs,
+            allJobs
+          );
+        } else {
+          jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(faqSchema)}</script>`;
+          noscriptBodyHtml = buildNoscriptJobLinksHtml(
+            SPECIALTY_PAGES[specialtyId].h1,
+            allJobs,
+            allJobs
+          );
+        }
+      } else {
+        jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(faqSchema)}</script>`;
+      }
+    } else if (page === 'search-jobs' && allJobs.length > 0) {
+      const listSchema = buildJobListSchema(
+        allJobs,
+        allJobs,
+        'Verified Jobs Across India — Jobsnia.com'
+      );
+      jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(listSchema)}</script>`;
+      noscriptBodyHtml = buildNoscriptJobLinksHtml(
+        'Latest Verified Jobs Across India — Jobsnia.com',
+        allJobs,
+        allJobs
+      );
+    } else if (page === 'home' && allJobs.length > 0) {
+      noscriptBodyHtml = buildNoscriptJobLinksHtml(
+        'Jobsnia.com — Verified Pharma, Doctor, Hospital & Corporate Jobs in India',
+        allJobs,
+        allJobs
+      );
     }
 
     const safeTitle = escapeHtmlAttr(title);
@@ -6555,7 +6704,7 @@ async function startServer() {
     );
     out = out.replace(
       /<meta\s+name="robots"[\s\S]*?\/>/i,
-      `<meta name="robots" content="${SEO_ROBOTS_CONTENT}" />`
+      `<meta name="robots" content="${robotsContent}" />`
     );
     out = out.replace(
       /<link\s+rel="canonical"[\s\S]*?\/>/i,
@@ -6589,6 +6738,9 @@ async function startServer() {
     if (jobSchemaScript) {
       out = out.replace(/<\/head>/i, `${jobSchemaScript}\n  </head>`);
     }
+    if (noscriptBodyHtml) {
+      out = out.replace(/<\/body>/i, `${noscriptBodyHtml}\n  </body>`);
+    }
 
     return out;
   }
@@ -6615,10 +6767,16 @@ async function startServer() {
   }
 
   app.get('/robots.txt', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
     res.type('text/plain').send(
       [
         'User-agent: *',
         'Allow: /',
+        'Disallow: /api/',
+        'Disallow: /dashboard',
+        'Disallow: /employer-dashboard',
+        'Disallow: /admin-dashboard',
+        'Disallow: /admin',
         '',
         'Sitemap: https://www.jobsnia.com/sitemap.xml',
       ].join('\n')
@@ -6674,6 +6832,7 @@ async function startServer() {
     ];
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlEntries.join('\n')}\n</urlset>`;
+    res.setHeader('Cache-Control', 'public, max-age=300');
     res.type('application/xml').send(xml);
   });
 

@@ -1,11 +1,14 @@
 import type { JobListing, PortalPageView } from '../types/portal';
 import {
   buildSpecialtyFaqSchema,
+  filterJobsForSpecialtyPage,
   SPECIALTY_PAGES,
   SpecialtyPageId,
 } from '../constants/specialtyLandingData';
 import {
   BRAND_NAME,
+  buildJobBreadcrumbSchema,
+  buildJobListSchema,
   buildJobPath,
   buildJobPostingSchema,
   PAGE_SEO_MAP,
@@ -40,6 +43,11 @@ function upsertCanonicalLink(href: string): void {
   link.setAttribute('href', href);
 }
 
+function stripContext(node: Record<string, unknown>): Record<string, unknown> {
+  const { ['@context']: _ignored, ...rest } = node;
+  return rest;
+}
+
 export function updateSeoForRoute(options: {
   page: PortalPageView;
   selectedJob?: JobListing | null;
@@ -52,11 +60,19 @@ export function updateSeoForRoute(options: {
   let title = baseConfig.title;
   let description = baseConfig.description;
   let canonicalPath = baseConfig.path;
+  let robotsContent = SEO_ROBOTS_CONTENT;
 
-  if (page === 'job-details' && selectedJob) {
-    title = `${selectedJob.title} Job in ${selectedJob.location || 'India'} | Jobsnia.com`;
-    description = `Apply free for ${selectedJob.title} (${selectedJob.experience || 'Open Experience'}, ${selectedJob.salary || 'Competitive Salary'}) in ${selectedJob.location || 'India'} on Jobsnia.com — Vardhman Consultancy Services.`;
-    canonicalPath = buildJobPath(selectedJob, approvedJobs);
+  if (page === 'job-details') {
+    if (selectedJob) {
+      title = `${selectedJob.title} Job in ${selectedJob.location || 'India'} | Jobsnia.com`;
+      description = `Apply free for ${selectedJob.title} (${selectedJob.experience || 'Open Experience'}, ${selectedJob.salary || 'Competitive Salary'}) in ${selectedJob.location || 'India'} on Jobsnia.com — Vardhman Consultancy Services.`;
+      canonicalPath = buildJobPath(selectedJob, approvedJobs);
+    } else if (approvedJobs.length > 0) {
+      title = 'Job Closed or Not Available | Jobsnia.com';
+      description =
+        'This job opening is closed or no longer available. Explore active doctor, pharmaceutical, healthcare, and corporate jobs across India on Jobsnia.com.';
+      robotsContent = 'noindex, follow';
+    }
   }
 
   const canonicalUrl = `${SITE_ORIGIN}${canonicalPath}`;
@@ -64,7 +80,7 @@ export function updateSeoForRoute(options: {
 
   upsertCanonicalLink(canonicalUrl);
   upsertMetaTag('meta[name="description"]', 'name', 'description', description);
-  upsertMetaTag('meta[name="robots"]', 'name', 'robots', SEO_ROBOTS_CONTENT);
+  upsertMetaTag('meta[name="robots"]', 'name', 'robots', robotsContent);
   upsertMetaTag('meta[property="og:title"]', 'property', 'og:title', title);
   upsertMetaTag('meta[property="og:description"]', 'property', 'og:description', description);
   upsertMetaTag('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
@@ -72,24 +88,55 @@ export function updateSeoForRoute(options: {
   upsertMetaTag('meta[name="twitter:title"]', 'name', 'twitter:title', title);
   upsertMetaTag('meta[name="twitter:description"]', 'name', 'twitter:description', description);
 
-  // Inject Schema.org JobPosting or FAQPage structured data
-  const existingScript = document.getElementById('jobsnia-dynamic-jsonld');
+  let schemaPayload: Record<string, unknown> | null = null;
 
   if (page === 'job-details' && selectedJob) {
-    const schema = buildJobPostingSchema(selectedJob, approvedJobs);
-    const scriptEl = existingScript || document.createElement('script');
-    scriptEl.id = 'jobsnia-dynamic-jsonld';
-    scriptEl.setAttribute('type', 'application/ld+json');
-    scriptEl.textContent = JSON.stringify(schema);
-    if (!existingScript) {
-      document.head.appendChild(scriptEl);
-    }
+    schemaPayload = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        stripContext(buildJobPostingSchema(selectedJob, approvedJobs)),
+        stripContext(buildJobBreadcrumbSchema(selectedJob, approvedJobs)),
+      ],
+    };
   } else if (page in SPECIALTY_PAGES) {
-    const schema = buildSpecialtyFaqSchema(page as SpecialtyPageId);
+    const specialtyId = page as SpecialtyPageId;
+    const faqSchema = buildSpecialtyFaqSchema(specialtyId);
+    if (
+      specialtyId === 'doctor-jobs-india' ||
+      specialtyId === 'pharmaceutical-jobs-india' ||
+      specialtyId === 'healthcare-jobs-india'
+    ) {
+      const matchedJobs = filterJobsForSpecialtyPage(approvedJobs, specialtyId);
+      if (matchedJobs.length > 0) {
+        const listSchema = buildJobListSchema(
+          matchedJobs,
+          approvedJobs,
+          SPECIALTY_PAGES[specialtyId].h1
+        );
+        schemaPayload = {
+          '@context': 'https://schema.org',
+          '@graph': [stripContext(faqSchema), stripContext(listSchema)],
+        };
+      } else {
+        schemaPayload = faqSchema;
+      }
+    } else {
+      schemaPayload = faqSchema;
+    }
+  } else if (page === 'search-jobs' && approvedJobs.length > 0) {
+    schemaPayload = buildJobListSchema(
+      approvedJobs,
+      approvedJobs,
+      'Verified Jobs Across India — Jobsnia.com'
+    );
+  }
+
+  const existingScript = document.getElementById('jobsnia-dynamic-jsonld');
+  if (schemaPayload) {
     const scriptEl = existingScript || document.createElement('script');
     scriptEl.id = 'jobsnia-dynamic-jsonld';
     scriptEl.setAttribute('type', 'application/ld+json');
-    scriptEl.textContent = JSON.stringify(schema);
+    scriptEl.textContent = JSON.stringify(schemaPayload);
     if (!existingScript) {
       document.head.appendChild(scriptEl);
     }
