@@ -819,3 +819,55 @@ export function buildJobListSchema(
   };
 }
 
+export const NOINDEX_PORTAL_PAGES = new Set<PortalPageView>([
+  'dashboard',
+  'employer-dashboard',
+  'admin-dashboard',
+  'congratulations',
+  'login',
+]);
+
+const PAGE_BREADCRUMB_LABELS: Partial<Record<PortalPageView, string>> = {
+  'search-jobs': 'Search Jobs in India',
+  'about-us': 'About Us',
+  'build-resume': 'Free Resume Builder',
+  'interview-tips': 'Interview Tips',
+  'vcs-insights': 'VCS Insights',
+  'post-job': 'Post a Job',
+  'refer-and-earn': 'Refer & Earn',
+  'contact-us': 'Contact Us',
+  'job-seeker-terms': 'Job Seeker Terms',
+  'privacy-policy': 'Privacy Policy',
+  'doctor-jobs-india': 'Doctor Jobs in India',
+  'pharmaceutical-jobs-india': 'Pharmaceutical Jobs in India',
+  'healthcare-jobs-india': 'Healthcare & Hospital Jobs in India',
+  'hire-doctors-and-healthcare-staff': 'Hire Doctors & Healthcare Staff',
+  'pharma-recruitment-and-executive-search': 'Pharma Recruitment & Executive Search',
+};
+
+export function buildPageBreadcrumbSchema(
+  page: PortalPageView
+): Record<string, unknown> | null {
+  const label = PAGE_BREADCRUMB_LABELS[page];
+  const cfg = PAGE_SEO_MAP[page];
+  if (!label || !cfg || cfg.path === '/') return null;
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      {
+        '@type': 'ListItem',
+        position: 1,
+        name: 'Home',
+        item: `${SITE_ORIGIN}/`,
+      },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: label,
+        item: `${SITE_ORIGIN}${cfg.path}`,
+      },
+    ],
+  };
+}

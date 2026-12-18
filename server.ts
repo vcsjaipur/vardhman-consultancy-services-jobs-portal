@@ -16,8 +16,10 @@ import {
   buildJobListSchema,
   buildJobPath,
   buildJobPostingSchema,
+  buildPageBreadcrumbSchema,
   findJobBySlugOrId,
   getJobSlug,
+  NOINDEX_PORTAL_PAGES,
   PAGE_SEO_MAP,
   SEO_ROBOTS_CONTENT,
   SITE_ORIGIN,
@@ -6605,9 +6607,12 @@ async function startServer() {
     let title = baseCfg.title;
     let description = baseCfg.description;
     let canonicalUrl = `${SITE_ORIGIN}${baseCfg.path}`;
-    let robotsContent = SEO_ROBOTS_CONTENT;
+    let robotsContent = NOINDEX_PORTAL_PAGES.has(page)
+      ? 'noindex, nofollow'
+      : SEO_ROBOTS_CONTENT;
     let jobSchemaScript = '';
     let noscriptBodyHtml = '';
+    const pageBreadcrumb = buildPageBreadcrumbSchema(page);
 
     if (page === 'job-details' && jobSlugOrId) {
       const matchedJob = findJobBySlugOrId(allJobs, jobSlugOrId);
@@ -6637,7 +6642,9 @@ async function startServer() {
       }
     } else if (page in SPECIALTY_PAGES) {
       const specialtyId = page as SpecialtyPageId;
-      const faqSchema = buildSpecialtyFaqSchema(specialtyId);
+      const nodes: Array<Record<string, unknown>> = [
+        stripJsonLdContext(buildSpecialtyFaqSchema(specialtyId)),
+      ];
       if (
         specialtyId === 'doctor-jobs-india' ||
         specialtyId === 'pharmaceutical-jobs-india' ||
@@ -6645,50 +6652,70 @@ async function startServer() {
       ) {
         const matchedJobs = filterJobsForSpecialtyPage(allJobs, specialtyId);
         if (matchedJobs.length > 0) {
-          const listSchema = buildJobListSchema(
-            matchedJobs,
-            allJobs,
-            SPECIALTY_PAGES[specialtyId].h1
+          nodes.push(
+            stripJsonLdContext(
+              buildJobListSchema(matchedJobs, allJobs, SPECIALTY_PAGES[specialtyId].h1)
+            )
           );
-          const graphSchema = {
-            '@context': 'https://schema.org',
-            '@graph': [stripJsonLdContext(faqSchema), stripJsonLdContext(listSchema)],
-          };
-          jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(graphSchema)}</script>`;
           noscriptBodyHtml = buildNoscriptJobLinksHtml(
             SPECIALTY_PAGES[specialtyId].h1,
             matchedJobs,
             allJobs
           );
         } else {
-          jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(faqSchema)}</script>`;
           noscriptBodyHtml = buildNoscriptJobLinksHtml(
             SPECIALTY_PAGES[specialtyId].h1,
             allJobs,
             allJobs
           );
         }
-      } else {
-        jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(faqSchema)}</script>`;
       }
-    } else if (page === 'search-jobs' && allJobs.length > 0) {
-      const listSchema = buildJobListSchema(
-        allJobs,
-        allJobs,
-        'Verified Jobs Across India — Jobsnia.com'
-      );
-      jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(listSchema)}</script>`;
-      noscriptBodyHtml = buildNoscriptJobLinksHtml(
-        'Latest Verified Jobs Across India — Jobsnia.com',
-        allJobs,
-        allJobs
-      );
-    } else if (page === 'home' && allJobs.length > 0) {
-      noscriptBodyHtml = buildNoscriptJobLinksHtml(
-        'Jobsnia.com — Verified Pharma, Doctor, Hospital & Corporate Jobs in India',
-        allJobs,
-        allJobs
-      );
+      if (pageBreadcrumb) {
+        nodes.push(stripJsonLdContext(pageBreadcrumb));
+      }
+      const graphSchema = {
+        '@context': 'https://schema.org',
+        '@graph': nodes,
+      };
+      jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(graphSchema)}</script>`;
+    } else if (page === 'search-jobs') {
+      const nodes: Array<Record<string, unknown>> = [];
+      if (allJobs.length > 0) {
+        nodes.push(
+          stripJsonLdContext(
+            buildJobListSchema(
+              allJobs,
+              allJobs,
+              'Verified Jobs Across India — Jobsnia.com'
+            )
+          )
+        );
+        noscriptBodyHtml = buildNoscriptJobLinksHtml(
+          'Latest Verified Jobs Across India — Jobsnia.com',
+          allJobs,
+          allJobs
+        );
+      }
+      if (pageBreadcrumb) {
+        nodes.push(stripJsonLdContext(pageBreadcrumb));
+      }
+      if (nodes.length > 0) {
+        const graphSchema = {
+          '@context': 'https://schema.org',
+          '@graph': nodes,
+        };
+        jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(graphSchema)}</script>`;
+      }
+    } else if (page === 'home') {
+      if (allJobs.length > 0) {
+        noscriptBodyHtml = buildNoscriptJobLinksHtml(
+          'Jobsnia.com — Verified Pharma, Doctor, Hospital & Corporate Jobs in India',
+          allJobs,
+          allJobs
+        );
+      }
+    } else if (pageBreadcrumb) {
+      jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(pageBreadcrumb)}</script>`;
     }
 
     const safeTitle = escapeHtmlAttr(title);
@@ -6803,7 +6830,6 @@ async function startServer() {
       { path: '/hire-doctors-and-healthcare-staff', changefreq: 'weekly', priority: '0.85' },
       { path: '/pharma-recruitment-and-executive-search', changefreq: 'weekly', priority: '0.85' },
       { path: '/register', changefreq: 'monthly', priority: '0.7' },
-      { path: '/login', changefreq: 'monthly', priority: '0.6' },
     ];
 
     const approvedJobs = (await fetchAllLiveApprovedJobsForSeo()).slice(0, 49000);

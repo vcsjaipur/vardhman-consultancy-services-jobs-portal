@@ -11,6 +11,8 @@ import {
   buildJobListSchema,
   buildJobPath,
   buildJobPostingSchema,
+  buildPageBreadcrumbSchema,
+  NOINDEX_PORTAL_PAGES,
   PAGE_SEO_MAP,
   SEO_ROBOTS_CONTENT,
   SITE_ORIGIN,
@@ -60,7 +62,9 @@ export function updateSeoForRoute(options: {
   let title = baseConfig.title;
   let description = baseConfig.description;
   let canonicalPath = baseConfig.path;
-  let robotsContent = SEO_ROBOTS_CONTENT;
+  let robotsContent = NOINDEX_PORTAL_PAGES.has(page)
+    ? 'noindex, nofollow'
+    : SEO_ROBOTS_CONTENT;
 
   if (page === 'job-details') {
     if (selectedJob) {
@@ -89,6 +93,7 @@ export function updateSeoForRoute(options: {
   upsertMetaTag('meta[name="twitter:description"]', 'name', 'twitter:description', description);
 
   let schemaPayload: Record<string, unknown> | null = null;
+  const pageBreadcrumb = buildPageBreadcrumbSchema(page);
 
   if (page === 'job-details' && selectedJob) {
     schemaPayload = {
@@ -100,7 +105,9 @@ export function updateSeoForRoute(options: {
     };
   } else if (page in SPECIALTY_PAGES) {
     const specialtyId = page as SpecialtyPageId;
-    const faqSchema = buildSpecialtyFaqSchema(specialtyId);
+    const nodes: Array<Record<string, unknown>> = [
+      stripContext(buildSpecialtyFaqSchema(specialtyId)),
+    ];
     if (
       specialtyId === 'doctor-jobs-india' ||
       specialtyId === 'pharmaceutical-jobs-india' ||
@@ -108,27 +115,44 @@ export function updateSeoForRoute(options: {
     ) {
       const matchedJobs = filterJobsForSpecialtyPage(approvedJobs, specialtyId);
       if (matchedJobs.length > 0) {
-        const listSchema = buildJobListSchema(
-          matchedJobs,
-          approvedJobs,
-          SPECIALTY_PAGES[specialtyId].h1
+        nodes.push(
+          stripContext(
+            buildJobListSchema(matchedJobs, approvedJobs, SPECIALTY_PAGES[specialtyId].h1)
+          )
         );
-        schemaPayload = {
-          '@context': 'https://schema.org',
-          '@graph': [stripContext(faqSchema), stripContext(listSchema)],
-        };
-      } else {
-        schemaPayload = faqSchema;
       }
-    } else {
-      schemaPayload = faqSchema;
     }
-  } else if (page === 'search-jobs' && approvedJobs.length > 0) {
-    schemaPayload = buildJobListSchema(
-      approvedJobs,
-      approvedJobs,
-      'Verified Jobs Across India — Jobsnia.com'
-    );
+    if (pageBreadcrumb) {
+      nodes.push(stripContext(pageBreadcrumb));
+    }
+    schemaPayload = {
+      '@context': 'https://schema.org',
+      '@graph': nodes,
+    };
+  } else if (page === 'search-jobs') {
+    const nodes: Array<Record<string, unknown>> = [];
+    if (approvedJobs.length > 0) {
+      nodes.push(
+        stripContext(
+          buildJobListSchema(
+            approvedJobs,
+            approvedJobs,
+            'Verified Jobs Across India — Jobsnia.com'
+          )
+        )
+      );
+    }
+    if (pageBreadcrumb) {
+      nodes.push(stripContext(pageBreadcrumb));
+    }
+    if (nodes.length > 0) {
+      schemaPayload = {
+        '@context': 'https://schema.org',
+        '@graph': nodes,
+      };
+    }
+  } else if (pageBreadcrumb) {
+    schemaPayload = pageBreadcrumb;
   }
 
   const existingScript = document.getElementById('jobsnia-dynamic-jsonld');
