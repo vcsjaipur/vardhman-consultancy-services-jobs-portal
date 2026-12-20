@@ -457,9 +457,90 @@ const CITY_TO_INDIAN_STATE: Record<string, string> = {
   tirupati: 'Andhra Pradesh',
   jammu: 'Jammu and Kashmir',
   srinagar: 'Jammu and Kashmir',
+  bhiwadi: 'Rajasthan',
+  neemrana: 'Rajasthan',
+  behror: 'Rajasthan',
+  pithampur: 'Madhya Pradesh',
+  dewas: 'Madhya Pradesh',
+  satna: 'Madhya Pradesh',
+  dahej: 'Gujarat',
+  bharuch: 'Gujarat',
+  mehsana: 'Gujarat',
+  kadi: 'Gujarat',
+  silvassa: 'Dadra and Nagar Haveli and Daman and Diu',
+  daman: 'Dadra and Nagar Haveli and Daman and Diu',
+  tarapur: 'Maharashtra',
+  boisar: 'Maharashtra',
+  kurkumbh: 'Maharashtra',
+  ranjangaon: 'Maharashtra',
+  waluj: 'Maharashtra',
+  'chhatrapati sambhajinagar': 'Maharashtra',
+  selaqui: 'Uttarakhand',
+  pantnagar: 'Uttarakhand',
+  kashipur: 'Uttarakhand',
+  'kala amb': 'Himachal Pradesh',
+  nalagarh: 'Himachal Pradesh',
+  parwanoo: 'Himachal Pradesh',
+  zirakpur: 'Punjab',
+  'dera bassi': 'Punjab',
+  rangpo: 'Sikkim',
+  namchi: 'Sikkim',
+  vizag: 'Andhra Pradesh',
+  nellore: 'Andhra Pradesh',
+  kurnool: 'Andhra Pradesh',
+  medak: 'Telangana',
+  sangareddy: 'Telangana',
+  pashamylaram: 'Telangana',
+  patancheru: 'Telangana',
+  jeedimetla: 'Telangana',
+  hosur: 'Tamil Nadu',
+  oragadam: 'Tamil Nadu',
+  puducherry: 'Puducherry',
+  pondicherry: 'Puducherry',
+  hubballi: 'Karnataka',
 };
 
-const INDIAN_STATE_NAMES = new Set(Object.values(CITY_TO_INDIAN_STATE).map((s) => s.toLowerCase()));
+const ALL_INDIAN_STATES_AND_UTS = [
+  'Andhra Pradesh',
+  'Arunachal Pradesh',
+  'Assam',
+  'Bihar',
+  'Chhattisgarh',
+  'Goa',
+  'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Manipur',
+  'Meghalaya',
+  'Mizoram',
+  'Nagaland',
+  'Odisha',
+  'Punjab',
+  'Rajasthan',
+  'Sikkim',
+  'Tamil Nadu',
+  'Telangana',
+  'Tripura',
+  'Uttar Pradesh',
+  'Uttarakhand',
+  'West Bengal',
+  'Delhi',
+  'Chandigarh',
+  'Jammu and Kashmir',
+  'Ladakh',
+  'Puducherry',
+  'Dadra and Nagar Haveli and Daman and Diu',
+];
+
+const INDIAN_STATE_CANONICAL_MAP = new Map(
+  ALL_INDIAN_STATES_AND_UTS.map((s) => [s.toLowerCase(), s])
+);
+const INDIAN_STATE_NAMES = new Set(INDIAN_STATE_CANONICAL_MAP.keys());
 
 function parseJobLocations(rawLocation?: string): {
   places: Array<Record<string, unknown>>;
@@ -475,8 +556,10 @@ function parseJobLocations(rawLocation?: string): {
   const isPanIndia =
     lower.includes('pan india') ||
     lower.includes('all india') ||
+    lower.includes('all over india') ||
     lower.includes('across india') ||
-    lower.includes('anywhere in india');
+    lower.includes('anywhere in india') ||
+    lower === 'anywhere';
 
   const rawSegments = cleanLocation
     .split(/[,|/;]+/)
@@ -484,17 +567,28 @@ function parseJobLocations(rawLocation?: string): {
     .filter((seg) => {
       if (!seg) return false;
       const l = seg.toLowerCase();
-      if (l === 'india' || l === 'pan india' || l === 'all india' || l === 'across india') {
+      if (
+        l === 'india' ||
+        l === 'pan india' ||
+        l === 'all india' ||
+        l === 'all over india' ||
+        l === 'across india' ||
+        l === 'anywhere in india' ||
+        l === 'anywhere'
+      ) {
         return false;
       }
       return true;
     });
 
+  let explicitState: string | undefined;
   const uniqueCities: string[] = [];
   for (const seg of rawSegments) {
     const norm = seg.toLowerCase();
-    // Skip standalone state names if we already have a city or will resolve state via lookup
     if (INDIAN_STATE_NAMES.has(norm) && rawSegments.length > 1) {
+      if (!explicitState) {
+        explicitState = INDIAN_STATE_CANONICAL_MAP.get(norm);
+      }
       continue;
     }
     if (!uniqueCities.some((c) => c.toLowerCase() === norm)) {
@@ -508,7 +602,8 @@ function parseJobLocations(rawLocation?: string): {
   }
 
   const places = citiesToEmit.map((city) => {
-    const state = CITY_TO_INDIAN_STATE[city.toLowerCase()];
+    const mappedState = CITY_TO_INDIAN_STATE[city.toLowerCase()];
+    const state = mappedState || explicitState;
     const address: Record<string, string> = {
       '@type': 'PostalAddress',
       addressLocality: city,
@@ -559,8 +654,10 @@ function parseBaseSalarySchema(
     unitText = 'YEAR';
   } else if (
     lower.includes('month') ||
+    lower.includes('/mo') ||
     lower.includes('/m') ||
     lower.includes('p.m') ||
+    lower.includes('p m') ||
     lower.includes('pm')
   ) {
     multiplier = lower.includes('k') ? 1000 : 1;
@@ -675,6 +772,37 @@ function parseExperienceRequirements(
   };
 }
 
+function parseEducationRequirements(
+  rawQualification?: string
+): Record<string, unknown> | undefined {
+  const text = String(rawQualification || '').trim();
+  if (!text) return undefined;
+  const lower = text.toLowerCase();
+
+  let credentialCategory = '';
+  if (
+    /(m\.?\s*pharm|pharm\.?\s*d|m\.?\s*sc|m\.?\s*tech|mba|md\b|ms\b|dnb|phd|pgdm|post\s*grad)/i.test(
+      lower
+    )
+  ) {
+    credentialCategory = 'postgraduate degree';
+  } else if (
+    /(b\.?\s*pharm|b\.?\s*sc|b\.?\s*tech|b\.?\s*e\b|bachelor|graduate|mbbs|bds|bams|bhms|bba|b\.?\s*com)/i.test(
+      lower
+    )
+  ) {
+    credentialCategory = 'bachelor degree';
+  } else if (/(d\.?\s*pharm|diploma|gnm|anm|associate)/i.test(lower)) {
+    credentialCategory = 'associate degree';
+  }
+
+  if (!credentialCategory) return undefined;
+  return {
+    '@type': 'EducationalOccupationalCredential',
+    credentialCategory,
+  };
+}
+
 function inferJobIndustry(job: JobListing): string {
   const text = `${job.title} ${job.designation} ${job.qualification} ${job.skills.join(' ')} ${job.description}`.toLowerCase();
   if (/(doctor|mbbs|md |ms |dnb|cardiolog|oncolog|radiolog|patholog|surgeon|physician|bams|bhms|dentist)/.test(text)) {
@@ -683,7 +811,11 @@ function inferJobIndustry(job: JobListing): string {
   if (/(nurse|nursing|hospital|icu|nic|picu|ot tech|paramedical|nabh|pharmacist|physiotherap)/.test(text)) {
     return 'Hospital & Healthcare Services';
   }
-  if (/(pharma|medical rep|qa |qc |gmp|regulatory|formulation|b\.?pharm|m\.?pharm|plant head|r&d)/.test(text)) {
+  if (
+    /(pharma|medical rep|\bmr\b|area sales|regional sales|zonal sales|national sales|sales officer|product manager|group product|brand manager|marketing manager|production officer|production manager|production chemist|plant manager|plant head|\bqc\b|\bqa\b|quality assurance|quality control|r&d|r and d|formulation|analytical development|analytical chemist|regulatory affairs|pharmacovigilance|drug safety|clinical research|clinical trial|medical advisor|medical affairs|packaging officer|warehouse officer|store officer|dispatch officer|purchase officer|supply chain|documentation officer|validation officer|microbiolog|biotech|gmp|b\.?\s*pharm|m\.?\s*pharm|pharm\.?\s*d|d\.?\s*pharm|b\.?\s*sc chemistry|m\.?\s*sc chemistry|b\.?\s*tech biotech)/i.test(
+      text
+    )
+  ) {
     return 'Pharmaceuticals & Life Sciences';
   }
   return 'Executive Recruitment & Corporate';
@@ -695,7 +827,7 @@ export function buildJobPostingSchema(
 ): Record<string, unknown> {
   const datePosted = toIsoDateOrToday(job.createdAt || job.postedAt);
   const postedMs = Date.parse(datePosted);
-  const fallbackExpiryMs = Math.max(postedMs, Date.now()) + 60 * 24 * 60 * 60 * 1000;
+  const fallbackExpiryMs = postedMs + 30 * 24 * 60 * 60 * 1000;
   const fallbackValidThroughDate = new Date(fallbackExpiryMs).toISOString().split('T')[0];
 
   const parsedLastDate =
@@ -731,9 +863,15 @@ export function buildJobPostingSchema(
     directApply: true,
     hiringOrganization: {
       '@type': 'Organization',
-      name: 'Vardhman Consultancy Services (Jobsnia.com)',
+      name: 'Vardhman Consultancy Services',
       sameAs: SITE_ORIGIN,
       logo: BRAND_LOGO_IMAGE,
+      address: {
+        '@type': 'PostalAddress',
+        addressLocality: 'Jaipur',
+        addressRegion: 'Rajasthan',
+        addressCountry: 'IN',
+      },
     },
     jobLocation: places.length === 1 ? places[0] : places,
     url: canonicalUrl,
@@ -760,6 +898,10 @@ export function buildJobPostingSchema(
 
   if (job.qualification && job.qualification.trim()) {
     schema.qualifications = job.qualification.trim();
+    const eduReq = parseEducationRequirements(job.qualification);
+    if (eduReq) {
+      schema.educationRequirements = eduReq;
+    }
   }
 
   const expReq = parseExperienceRequirements(job.experience);
