@@ -1,0 +1,31 @@
+# JobsNia
+
+> JobsNia - India's Pharmaceutical Jobs Platform. Jobs for Sales, Marketing, Production, Regulatory Affairs (RA), R&D, QA/QC, and Healthcare.
+
+## Key Pages
+- [Home](https://jobsnia.com/)
+- [Pharma Sales Jobs](https://jobsnia.com/jobs/sales)
+- [Marketing Jobs](https://jobsnia.com/jobs/marketing)
+- [Production Jobs](https://jobsnia.com/jobs/production)
+- [Regulatory Affairs Jobs](https://jobsnia.com/jobs/regulatory-affairs)
+- [R&D Jobs](https://jobsnia.com/jobs/research-development)
+- [QA QC Jobs](https://jobsnia.com/jobs/qa-qc)
+- [Healthcare Jobs](https://jobsnia.com/jobs/healthcare)
+
+## About
+JobsNia is a dedicated job platform for the Pharmaceutical domain in India. It connects pharma professionals with companies hiring in Sales, Marketing, Production, RA, R&D, QA/QC and Healthcare.
+
+## Categories
+- Sales: Medical Representative, Area Sales Manager, Regional Sales Manager, Sales Head
+- Marketing: Product Manager, Brand Manager, Marketing Head
+- Production: Production Officer, Production Manager, Plant Head
+- Regulatory Affairs: RA Officer, RA Manager, Dossier, Compliance
+- R&D: Formulation, Analytical Development, R&D Scientist
+- QA / QC: Quality Assurance, Quality Control, Validation
+- Healthcare: Hospital, Clinic, Diagnostics Jobs
+
+## Location
+- Based in Jaipur, Rajasthan, India - Serving Pan India Pharma Jobs
+
+## Related Site
+- [JobsNath - Doctors & Hospital Jobs](https://jobsnath.com/)
