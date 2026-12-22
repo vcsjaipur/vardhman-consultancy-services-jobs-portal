@@ -87,6 +87,22 @@ export default defineConfig(() => {
         },
       }),
     ],
+    css: {
+      transformer: 'lightningcss' as const,
+      lightningcss: {
+        targets: {
+          chrome: 87 << 16,
+          edge: 88 << 16,
+          firefox: 78 << 16,
+          safari: 14 << 16,
+        },
+      },
+    },
+    build: {
+      target: ['es2019', 'chrome87', 'edge88', 'firefox78', 'safari14'],
+      cssTarget: ['chrome87', 'edge88', 'firefox78', 'safari14'],
+      cssMinify: 'lightningcss' as const,
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

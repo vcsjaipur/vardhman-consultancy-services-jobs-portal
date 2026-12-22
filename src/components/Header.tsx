@@ -125,9 +125,9 @@ export function Header({
       <div className="h-[3px] w-full bg-gradient-to-r from-[#062856] via-[#D4AF37] to-[#062856]" aria-hidden="true" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between gap-4 min-h-[82px] sm:min-h-[96px] lg:min-h-[104px] py-1.5">
+        <div className="flex items-center justify-between gap-2 lg:gap-4 min-h-[76px] sm:min-h-[88px] lg:min-h-[96px] xl:min-h-[104px] py-1.5">
           {/* Header Left: JobsNia.com Logo | Jobs | Services */}
-          <div className="flex items-center gap-5 sm:gap-7 min-w-0">
+          <div className="flex items-center gap-3 lg:gap-5 xl:gap-7 min-w-0">
             <a
               href="#top"
               onClick={(e) => {
@@ -145,7 +145,7 @@ export function Header({
                   referrerPolicy="no-referrer"
                   decoding="sync"
                   onError={() => setLogoError(true)}
-                  className="h-[72px] sm:h-[88px] lg:h-[96px] w-auto object-contain select-none"
+                  className="h-[64px] sm:h-[76px] lg:h-[82px] xl:h-[96px] w-auto object-contain select-none"
                 />
               ) : (
                 <span className="font-display font-bold text-base sm:text-lg text-[#062856] whitespace-nowrap">
@@ -154,7 +154,7 @@ export function Header({
               )}
             </a>
 
-            <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-1 sm:gap-2">
+            <nav aria-label="Primary Navigation" className="hidden lg:flex items-center gap-0.5 xl:gap-2 min-w-0">
               <button
                 type="button"
                 onClick={onNavigateJobs}
@@ -365,13 +365,13 @@ export function Header({
           </div>
 
           {/* Header Right: Candidate Login | Employer Login */}
-          <div className="hidden md:flex items-center gap-3 shrink-0">
+          <div className="hidden lg:flex items-center gap-2 xl:gap-3 shrink-0">
             {candidate ? (
               <>
                 <button
                   type="button"
                   onClick={onNavigateDashboard}
-                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-[#062856] font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 max-w-[190px] cursor-pointer transition-colors"
+                  className="min-h-[40px] px-3 xl:px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-[#062856] font-semibold text-xs xl:text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 max-w-[165px] xl:max-w-[190px] cursor-pointer transition-colors"
                 >
                   <User className="w-4 h-4 text-[#9A6F04] shrink-0" aria-hidden="true" />
                   <span className="truncate">{candidate.name}</span>
@@ -379,7 +379,7 @@ export function Header({
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="min-h-[40px] px-4 py-2 rounded-lg bg-[#062856] hover:bg-[#041C3F] text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#062856]"
+                  className="min-h-[40px] px-3 xl:px-4 py-2 rounded-lg bg-[#062856] hover:bg-[#041C3F] text-white text-xs xl:text-sm font-semibold shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#062856]"
                 >
                   Logout
                 </button>
@@ -389,14 +389,14 @@ export function Header({
                 <button
                   type="button"
                   onClick={onNavigateLogin}
-                  className="min-h-[40px] px-4 py-2 rounded-lg border border-[#062856] text-[#062856] hover:bg-[#062856] hover:text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#062856]"
+                  className="min-h-[40px] px-3 xl:px-4 py-2 rounded-lg border border-[#062856] text-[#062856] hover:bg-[#062856] hover:text-white text-xs xl:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#062856]"
                 >
                   Candidate Login
                 </button>
                 <button
                   type="button"
                   onClick={onNavigateEmployerLogin}
-                  className="min-h-[40px] px-4 py-2 rounded-lg bg-[#062856] hover:bg-[#041C3F] text-[#F6D574] border border-[#062856] text-xs sm:text-sm font-semibold shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
+                  className="min-h-[40px] px-3 xl:px-4 py-2 rounded-lg bg-[#062856] hover:bg-[#041C3F] text-[#F6D574] border border-[#062856] text-xs xl:text-sm font-semibold shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
                 >
                   Employer Login
                 </button>
@@ -404,11 +404,11 @@ export function Header({
             )}
           </div>
 
-          {/* Mobile / Tablet Menu Button */}
+          {/* Mobile / Tablet / Small-Laptop Menu Button */}
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-lg border border-slate-200 bg-slate-50 text-[#062856] hover:bg-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#062856]"
+            className="lg:hidden inline-flex items-center justify-center w-11 h-11 rounded-lg border border-slate-200 bg-slate-50 text-[#062856] hover:bg-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#062856]"
             aria-expanded={mobileMenuOpen}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
           >
@@ -419,7 +419,7 @@ export function Header({
 
       {/* Mobile Dropdown Navigation */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-slate-200 bg-white shadow-xl">
+        <div className="lg:hidden border-t border-slate-200 bg-white shadow-xl">
           <nav aria-label="Mobile Navigation" className="max-w-7xl mx-auto px-4 py-4 space-y-3">
             <div className="grid grid-cols-2 gap-2">
               <button

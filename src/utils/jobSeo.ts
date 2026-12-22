@@ -636,8 +636,11 @@ function parseBaseSalarySchema(
     return undefined;
   }
 
-  // Strip thousand/lakh grouping commas (e.g., "1,20,000" -> "120000") before matching numbers
-  const normalizedDigits = text.replace(/(?<=\d),(?=\d)/g, '');
+  // Strip thousand/lakh grouping commas (e.g., "1,20,000" -> "120000") using ES5-safe regex (no lookbehind)
+  let normalizedDigits = text;
+  while (/(\d),(\d)/.test(normalizedDigits)) {
+    normalizedDigits = normalizedDigits.replace(/(\d),(\d)/g, '$1$2');
+  }
   const matches = normalizedDigits.match(/\d+(?:\.\d+)?/g);
   if (!matches || matches.length === 0) return undefined;
 
