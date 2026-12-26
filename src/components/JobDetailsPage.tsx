@@ -849,6 +849,9 @@ export function JobDetailsPage({
                 >
                   Questions about this employer? Contact VCS Support
                 </button>
+                <p className="pt-2 border-t border-slate-100 text-xs font-semibold text-[#062856]">
+                  Posted by Vardhman Consultancy Services via JobsNia.com
+                </p>
               </div>
             </section>
           </aside>
@@ -856,24 +859,32 @@ export function JobDetailsPage({
       </div>
 
       {/* Mobile Sticky Apply Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/98 backdrop-blur-md border-t border-slate-200 px-4 py-2.5 shadow-lg">
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/98 backdrop-blur-md border-t border-slate-200 px-3 py-2.5 shadow-lg">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => onApplyJob(job)}
-            className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-[#062856] hover:bg-[#041C3F] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="flex-1 min-h-[46px] px-3 py-2.5 rounded-xl bg-[#062856] hover:bg-[#041C3F] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <Send className="w-4 h-4 text-[#F6D574]" aria-hidden="true" />
             <span>Apply Now</span>
           </button>
-          <SocialShareMenu
-            title={job.title}
-            text={shareText}
-            url={shareUrl}
-            variant="button"
-            label="Share Job"
-            className="min-h-[46px] px-3.5"
-          />
+          <a
+            href={`https://wa.me/?text=${encodeURIComponent(`${shareText}\n${shareUrl}`)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Share job on WhatsApp"
+            className="min-h-[46px] px-3 py-2.5 rounded-xl bg-[#0A8E43] hover:bg-[#065F2C] text-white font-semibold text-xs inline-flex items-center justify-center whitespace-nowrap"
+          >
+            WhatsApp
+          </a>
+          <a
+            href={`mailto:info@vardhmanconsultancy.com?subject=${encodeURIComponent(`Inquiry: ${job.title}`)}`}
+            aria-label="Email Vardhman Consultancy Services"
+            className="min-h-[46px] px-3 py-2.5 rounded-xl border border-[#062856] text-[#062856] font-semibold text-xs inline-flex items-center justify-center whitespace-nowrap"
+          >
+            Email
+          </a>
         </div>
       </div>
     </div>

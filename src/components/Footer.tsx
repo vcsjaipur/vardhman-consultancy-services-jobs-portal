@@ -285,15 +285,15 @@ export function Footer({
             </p>
             <p className="text-slate-300 leading-relaxed flex flex-col items-start gap-1">
               <a
-                href="https://www.jobsnia.com"
+                href="https://jobsnia.com"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-white hover:text-[#F6D574] font-semibold underline underline-offset-2 transition-colors"
               >
-                www.jobsnia.com
+                jobsnia.com
               </a>
               <a
-                href="https://www.vardhmanconsultancy.com"
+                href="https://www.vardhmanconsultancy.com/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-white hover:text-[#F6D574] font-semibold underline underline-offset-2 transition-colors"
@@ -406,17 +406,45 @@ export function Footer({
           </div>
         )}
 
+        {/* Popular Categories & Cities SEO Internal Links */}
+        <div className="py-4 border-b border-white/12 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span className="font-display font-bold uppercase tracking-wider text-[#F6D574]">
+              Categories:
+            </span>
+            <a href="/doctor-jobs" className="text-slate-300 hover:text-[#F6D574] transition-colors">Doctor Jobs</a>
+            <a href="/nurse-jobs" className="text-slate-300 hover:text-[#F6D574] transition-colors">Nurse Jobs</a>
+            <a href="/pharma-jobs" className="text-slate-300 hover:text-[#F6D574] transition-colors">Pharma Jobs</a>
+            <a href="/mr-jobs" className="text-slate-300 hover:text-[#F6D574] transition-colors">MR Jobs</a>
+            <a href="/fresher-jobs" className="text-slate-300 hover:text-[#F6D574] transition-colors">Fresher Jobs</a>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span className="font-display font-bold uppercase tracking-wider text-[#F6D574]">
+              Top Cities:
+            </span>
+            <a href="/jobs-in-jaipur" className="text-slate-300 hover:text-[#F6D574] transition-colors">Jaipur</a>
+            <a href="/jobs-in-delhi" className="text-slate-300 hover:text-[#F6D574] transition-colors">Delhi</a>
+            <a href="/jobs-in-mumbai" className="text-slate-300 hover:text-[#F6D574] transition-colors">Mumbai</a>
+            <a href="/jobs-in-bangalore" className="text-slate-300 hover:text-[#F6D574] transition-colors">Bangalore</a>
+            <a href="/jobs-in-hyderabad" className="text-slate-300 hover:text-[#F6D574] transition-colors">Hyderabad</a>
+            <a href="/jobs-in-pune" className="text-slate-300 hover:text-[#F6D574] transition-colors">Pune</a>
+            <a href="/jobs-in-ahmedabad" className="text-slate-300 hover:text-[#F6D574] transition-colors">Ahmedabad</a>
+            <a href="/jobs-in-lucknow" className="text-slate-300 hover:text-[#F6D574] transition-colors">Lucknow</a>
+            <a href="/jobs-in-india" className="text-slate-300 hover:text-[#F6D574] transition-colors">All India</a>
+          </div>
+        </div>
+
         {/* Footer Bottom Row: Copyright + Language Converter + Cumulative Visitor Counter */}
         <div className="pt-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs text-slate-400">
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
             <p>
-              © {currentYear} JobsNia.com · A Venture of Vardhman Consultancy Services. All Rights Reserved.
+              © JobsNia.com - A unit of Vardhman Consultancy Services, Jaipur
             </p>
             <span className="hidden sm:inline text-slate-600" aria-hidden="true">
               |
             </span>
             <p className="text-slate-400">
-              100% Free Placement Services for Every Candidate · Jaipur, India
+              100% Free Placement Services for Every Candidate · Est. 2012
             </p>
           </div>
 

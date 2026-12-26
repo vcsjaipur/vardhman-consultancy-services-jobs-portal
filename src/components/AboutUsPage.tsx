@@ -8,7 +8,7 @@ export function AboutUsPage() {
               About JobsNia
             </h1>
             <p className="mt-3 text-sm sm:text-base text-slate-200 leading-relaxed">
-              JobsNia.com is a venture of Vardhman Consultancy Services (VCS) - a professionally managed recruitment &amp; placement consultant from Jaipur, Rajasthan. Founded in 2012, headed by Mr. Vikas Jain.
+              JobsNia.com is a healthcare jobs portal of Vardhman Consultancy Services, Jaipur. Founded in 2012 and headed by Mr. Vikas Jain, Vardhman Consultancy Services is a professionally managed recruitment &amp; placement consultant serving India and global markets.
             </p>
           </div>
 

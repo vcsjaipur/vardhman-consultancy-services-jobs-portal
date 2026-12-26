@@ -1,31 +1,60 @@
-# JobsNia
+JobsNia.com is operated by Vardhman Consultancy Services, Jaipur, India.
 
-> JobsNia - India's Pharmaceutical Jobs Platform. Jobs for Sales, Marketing, Production, Regulatory Affairs (RA), R&D, QA/QC, and Healthcare.
+# JobsNia.com
 
-## Key Pages
+> JobsNia.com by Vardhman Consultancy Services (Jaipur, Est. 2012) is India's dedicated healthcare, doctor, hospital, nursing, and pharmaceutical jobs portal. No charges for candidates. Official email: info@vardhmanconsultancy.com. Parent site: https://www.vardhmanconsultancy.com/
+
+## Primary Pages
 - [Home](https://jobsnia.com/)
-- [Pharma Sales Jobs](https://jobsnia.com/jobs/sales)
-- [Marketing Jobs](https://jobsnia.com/jobs/marketing)
-- [Production Jobs](https://jobsnia.com/jobs/production)
-- [Regulatory Affairs Jobs](https://jobsnia.com/jobs/regulatory-affairs)
-- [R&D Jobs](https://jobsnia.com/jobs/research-development)
-- [QA QC Jobs](https://jobsnia.com/jobs/qa-qc)
-- [Healthcare Jobs](https://jobsnia.com/jobs/healthcare)
+- [Search All Jobs](https://jobsnia.com/search-jobs)
+- [About Vardhman Consultancy Services & JobsNia.com](https://jobsnia.com/about-us)
+- [Contact Vardhman Consultancy Services](https://jobsnia.com/contact-us)
+- [Free ATS Resume Builder](https://jobsnia.com/build-resume)
+- [Full Knowledge Reference](https://jobsnia.com/llms-full.txt)
 
-## About
-JobsNia is a dedicated job platform for the Pharmaceutical domain in India. It connects pharma professionals with companies hiring in Sales, Marketing, Production, RA, R&D, QA/QC and Healthcare.
+## Core Category Hubs
+- [Doctor Jobs in India](https://jobsnia.com/doctor-jobs)
+- [Doctor Jobs Directory](https://jobsnia.com/doctor-jobs-india)
+- [Nurse & Hospital Staff Jobs](https://jobsnia.com/nurse-jobs)
+- [Pharmaceutical Jobs in India](https://jobsnia.com/pharma-jobs)
+- [Pharma Jobs Complete Directory](https://jobsnia.com/pharmaceutical-jobs-india)
+- [Medical Representative (MR) Jobs](https://jobsnia.com/mr-jobs)
+- [Fresher Healthcare & Pharma Jobs](https://jobsnia.com/fresher-jobs)
+- [Healthcare & Hospital Jobs](https://jobsnia.com/healthcare-jobs-india)
+- [Hire Doctors & Healthcare Staff](https://jobsnia.com/hire-doctors-and-healthcare-staff)
+- [Pharma Recruitment & Executive Search](https://jobsnia.com/pharma-recruitment-and-executive-search)
 
-## Categories
-- Sales: Medical Representative, Area Sales Manager, Regional Sales Manager, Sales Head
-- Marketing: Product Manager, Brand Manager, Marketing Head
-- Production: Production Officer, Production Manager, Plant Head
-- Regulatory Affairs: RA Officer, RA Manager, Dossier, Compliance
-- R&D: Formulation, Analytical Development, R&D Scientist
-- QA / QC: Quality Assurance, Quality Control, Validation
-- Healthcare: Hospital, Clinic, Diagnostics Jobs
+## City & Regional Job Pages
+- [Jobs in Jaipur](https://jobsnia.com/jobs-in-jaipur)
+- [Jobs in Delhi NCR](https://jobsnia.com/jobs-in-delhi)
+- [Jobs in Mumbai](https://jobsnia.com/jobs-in-mumbai)
+- [Jobs in Bangalore](https://jobsnia.com/jobs-in-bangalore)
+- [Jobs in Hyderabad](https://jobsnia.com/jobs-in-hyderabad)
+- [Jobs in Pune](https://jobsnia.com/jobs-in-pune)
+- [Jobs in Ahmedabad](https://jobsnia.com/jobs-in-ahmedabad)
+- [Jobs in Lucknow](https://jobsnia.com/jobs-in-lucknow)
+- [All India Jobs](https://jobsnia.com/jobs-in-india)
 
-## Location
-- Based in Jaipur, Rajasthan, India - Serving Pan India Pharma Jobs
+## Featured Category + Location Pages
+- [Cardiologist Jobs in Delhi](https://jobsnia.com/cardiologist-jobs-in-delhi)
+- [MR Jobs in Jaipur](https://jobsnia.com/mr-jobs-in-jaipur)
+- [Doctor Jobs in Jaipur](https://jobsnia.com/doctor-jobs-in-jaipur)
+- [Staff Nurse Jobs in Jaipur](https://jobsnia.com/staff-nurse-jobs-in-jaipur)
+- [Nurse Jobs in Delhi](https://jobsnia.com/nurse-jobs-in-delhi)
+- [Pharma Jobs in Mumbai](https://jobsnia.com/pharma-jobs-in-mumbai)
+- [Pharma Jobs in Ahmedabad](https://jobsnia.com/pharma-jobs-in-ahmedabad)
+- [Hospital Jobs in Hyderabad](https://jobsnia.com/hospital-jobs-in-hyderabad)
 
-## Related Site
-- [JobsNath - Doctors & Hospital Jobs](https://jobsnath.com/)
+## Coverage Summary
+- **Doctors**: MBBS, MD, MS, DNB, DM, MCh, RMO, CMO, Medical Officer, Physician, Cardiologist, Neurologist, Orthopedic, Gynecologist, Pediatrician, Dermatologist, Radiologist, Anesthesiologist, Pathologist, Ophthalmologist, ENT, Psychiatrist, Nephrologist, Gastroenterologist, Oncologist, Urologist, Pulmonologist, Emergency, ICU Intensivist, Consultant Doctors, BAMS, BHMS, BDS, MDS.
+- **Pharma**: MR, ASM, RSM, ZSM, NSM, Product/Brand Manager, QA, QC, Production, R&D, Regulatory Affairs, Pharmacovigilance, Clinical Research, Medical Affairs, OTC, Ayurveda & Nutraceutical Sales, Plant/Supply Chain, CA/Finance.
+- **Hospital & Healthcare**: Staff Nurse (GNM, ANM, B.Sc Nursing), ICU Nurse, OT Technician, Lab Technician (DMLT), Radiographer (CT, MRI, X-Ray), Pharmacist (D.Pharm, B.Pharm, M.Pharm, PharmD), Physiotherapist, Dietician, Hospital Admin, Billing, TPA, Medical Coder, Accountant, HR.
+- **Qualifications**: 10th, 12th, Diploma, Graduate, Post Graduate, MBA, CA, DMLT, D.Pharm, B.Pharm, M.Pharm, Pharm.D, B.Sc, M.Sc, GNM, ANM, B.Sc Nursing, BAMS, BHMS, BDS, MDS, MBBS, MD, MS, DNB, DM, MCh.
+
+## Official Organization Details
+- Brand: JobsNia.com
+- Parent Company: Vardhman Consultancy Services, Jaipur, Rajasthan, India (Est. 2012, Headed by Mr. Vikas Jain)
+- Email: info@vardhmanconsultancy.com
+- Parent Website: https://www.vardhmanconsultancy.com/
+- Candidate Policy: No charges for candidates.
+- Sitemap: https://jobsnia.com/sitemap.xml

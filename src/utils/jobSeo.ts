@@ -1,16 +1,16 @@
 import type { JobListing, PortalPageView } from '../types/portal';
 
-export const SITE_ORIGIN = 'https://www.jobsnia.com';
-export const BRAND_NAME = 'Jobsnia.com — Vardhman Consultancy Services';
+export const SITE_ORIGIN = 'https://jobsnia.com';
+export const BRAND_NAME = 'JobsNia.com — Vardhman Consultancy Services';
 export const DEFAULT_SOCIAL_IMAGE = `${SITE_ORIGIN}/assets/aistudio/JobsNia._com_Vardhman_Consulting_86d1bef6.jpg`;
 export const BRAND_LOGO_IMAGE = `${SITE_ORIGIN}/assets/aistudio/IMG-20261121-WA1566_67b18474.jpg`;
 export const SEO_ROBOTS_CONTENT =
   'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 
 export const HOMEPAGE_SEO_TITLE =
-  'Jobsnia.com - Pharma, Hospital, Doctor, Nurse & Healthcare Jobs in India';
+  'JobsNia.com by Vardhman Consultancy Services | Doctor, Pharma, Hospital & Nurse Jobs India';
 export const HOMEPAGE_SEO_DESCRIPTION =
-  'Find verified Pharma, Hospital, Doctor, Nurse, Paramedical, IT & Non-IT jobs in India. Post jobs and hire talent with Jobsnia by Vardhman Consultancy Services, Est. 2012.';
+  'JobsNia.com by Vardhman Consultancy Services, Jaipur — India\'s healthcare jobs portal for Doctor, MBBS, MD, MS, Pharma, MR, Nurse, Diagnostics, Ayurveda, Dental & Hospital jobs. No charges for candidates.';
 
 export interface SeoPageConfig {
   title: string;
@@ -153,6 +153,138 @@ export const PAGE_SEO_MAP: Record<PortalPageView, SeoPageConfig> = {
     description:
       'Pharmaceutical recruitment and confidential executive search for GM, VP and leadership roles across India. Vardhman Consultancy Services.',
     path: '/pharma-recruitment-and-executive-search',
+  },
+  'doctor-jobs': {
+    title: 'Doctor Jobs in India | MBBS, MD, MS, DNB, DM, MCh - JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Verified Doctor jobs across India for MBBS, MD, MS, DNB, DM, MCh, RMO, CMO, Cardiologist, Orthopedic, Gynecologist, Radiologist & Consultant Doctors on JobsNia.com by Vardhman Consultancy Services. No charges for candidates.',
+    path: '/doctor-jobs',
+  },
+  'nurse-jobs': {
+    title: 'Nurse & Hospital Jobs in India | GNM, ANM, BSc Nursing, ICU - JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Staff Nurse, GNM, ANM, BSc Nursing, ICU Nurse, OT Technician, Lab Tech (DMLT), Radiographer, Pharmacist & Hospital Admin jobs across India on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/nurse-jobs',
+  },
+  'pharma-jobs': {
+    title: 'Pharma Jobs in India | QA, QC, Production, R&D, RA, Sales - JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Pharmaceutical jobs across India: MR, ASM, RSM, ZSM, Product Manager, QA, QC, Production, R&D, Regulatory Affairs, Pharmacovigilance & Clinical Research on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/pharma-jobs',
+  },
+  'mr-jobs': {
+    title: 'MR Jobs in India | Medical Representative, OTC, Ayurveda, Nutraceutical - JobsNia.com',
+    description:
+      'Latest Medical Representative (MR), Pharma Sales Executive, ASM, RSM, OTC, Ayurveda & Nutraceutical sales jobs across India on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/mr-jobs',
+  },
+  'fresher-jobs': {
+    title: 'Fresher Jobs in Healthcare & Pharma India | 10th, 12th, Graduate, B.Pharm - JobsNia.com',
+    description:
+      'Entry-level & fresher jobs in Pharma, Hospitals, Nursing, Diagnostics, MR, Pharmacy, Billing, HR & Accounts for 10th, 12th, Diploma, Graduate, B.Pharm & MBA freshers on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/fresher-jobs',
+  },
+  'jobs-in-jaipur': {
+    title: 'Doctor, Pharma, Nurse & Hospital Jobs in Jaipur | JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Verified Doctor, Staff Nurse, Pharma, MR, Lab Technician, Pharmacist & Hospital jobs in Jaipur, Rajasthan from Vardhman Consultancy Services (Est. 2012) on JobsNia.com.',
+    path: '/jobs-in-jaipur',
+  },
+  'jobs-in-delhi': {
+    title: 'Doctor, Pharma, Nurse & Hospital Jobs in Delhi NCR | JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Latest Healthcare, Doctor, Cardiologist, Staff Nurse, Pharma Sales & Hospital Admin jobs in Delhi, New Delhi, Noida & Gurugram on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/jobs-in-delhi',
+  },
+  'jobs-in-mumbai': {
+    title: 'Pharma, Doctor, Nurse & Hospital Jobs in Mumbai | JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Verified Pharmaceutical, Product Manager, Regulatory Affairs, Doctor, Staff Nurse & Hospital jobs in Mumbai, Navi Mumbai & Thane on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/jobs-in-mumbai',
+  },
+  'jobs-in-bangalore': {
+    title: 'Doctor, Pharma, Nurse & Hospital Jobs in Bangalore | JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Active Doctor, Specialist, ICU Nurse, Clinical Research, R&D, Biotech & Hospital jobs in Bangalore (Bengaluru) on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/jobs-in-bangalore',
+  },
+  'jobs-in-hyderabad': {
+    title: 'Pharma, Doctor, Nurse & Hospital Jobs in Hyderabad | JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Verified Pharma QA, QC, Production, R&D, RA, Doctor, Staff Nurse & Hospital jobs in Hyderabad, Telangana on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/jobs-in-hyderabad',
+  },
+  'jobs-in-pune': {
+    title: 'Pharma, Doctor, Nurse & Hospital Jobs in Pune | JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Latest Pharmaceutical, MR, Clinical Research, Doctor, Nurse & Hospital openings in Pune, Maharashtra on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/jobs-in-pune',
+  },
+  'jobs-in-ahmedabad': {
+    title: 'Pharma, Doctor, Nurse & Hospital Jobs in Ahmedabad | JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Verified Pharma Manufacturing, QA, QC, Production, MR, Doctor & Hospital jobs in Ahmedabad, Gujarat on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/jobs-in-ahmedabad',
+  },
+  'jobs-in-lucknow': {
+    title: 'Doctor, Pharma, MR & Hospital Jobs in Lucknow | JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Latest Doctor, MBBS, MD, Staff Nurse, Medical Representative & Hospital jobs in Lucknow, Uttar Pradesh on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/jobs-in-lucknow',
+  },
+  'jobs-in-india': {
+    title: 'All India Doctor, Pharma, Nurse & Hospital Jobs | JobsNia.com by Vardhman Consultancy Services',
+    description:
+      'Pan India healthcare recruitment across all states & pharma hubs — Doctor, Nurse, MR, QA/QC, Production, R&D, Diagnostics & Ayurveda jobs on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/jobs-in-india',
+  },
+  'cardiologist-jobs-in-delhi': {
+    title: 'Cardiologist Jobs in Delhi NCR | DM / DNB / Interventional - JobsNia.com',
+    description:
+      'Verified Cardiologist, Interventional Cardiologist & Cardiac Specialist jobs in Delhi NCR multi-specialty hospitals on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/cardiologist-jobs-in-delhi',
+  },
+  'mr-jobs-in-jaipur': {
+    title: 'MR Jobs in Jaipur | Medical Representative & Pharma Sales - JobsNia.com',
+    description:
+      'Latest Medical Representative (MR), Pharma Sales Officer, OTC, Ayurveda & Nutraceutical sales jobs in Jaipur, Rajasthan on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/mr-jobs-in-jaipur',
+  },
+  'pharma-jobs-in-mumbai': {
+    title: 'Pharma Jobs in Mumbai | PMT, RA, QA, QC, Sales & Marketing - JobsNia.com',
+    description:
+      'Top Pharmaceutical jobs in Mumbai for Product Manager, Brand Manager, Regulatory Affairs, PV, QA/QC & Sales roles on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/pharma-jobs-in-mumbai',
+  },
+  'doctor-jobs-in-jaipur': {
+    title: 'Doctor Jobs in Jaipur | MBBS, MD, MS, RMO & Consultants - JobsNia.com',
+    description:
+      'Verified Doctor vacancies in Jaipur hospitals for MBBS, RMO, CMO, MD, MS, DNB & Super-Specialist consultants on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/doctor-jobs-in-jaipur',
+  },
+  'nurse-jobs-in-delhi': {
+    title: 'Nurse Jobs in Delhi NCR | Staff Nurse, ICU, OT, GNM, BSc Nursing - JobsNia.com',
+    description:
+      'Active Staff Nurse, ICU Nurse, NICU, OT & Nursing Supervisor jobs in Delhi NCR hospitals on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/nurse-jobs-in-delhi',
+  },
+  'pharma-jobs-in-ahmedabad': {
+    title: 'Pharma Jobs in Ahmedabad | QA, QC, Production, R&D, MR - JobsNia.com',
+    description:
+      'Latest Pharma QA, QC, Production, Formulation R&D, Analytical, Regulatory & MR jobs in Ahmedabad & Gujarat pharma hubs on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/pharma-jobs-in-ahmedabad',
+  },
+  'hospital-jobs-in-hyderabad': {
+    title: 'Hospital Jobs in Hyderabad | Doctor, Nurse, Admin, Billing, Tech - JobsNia.com',
+    description:
+      'Verified Hospital jobs in Hyderabad for Doctors, Staff Nurses, ICU, Lab Tech, Radiographers, Pharmacists, TPA & Admin on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/hospital-jobs-in-hyderabad',
+  },
+  'staff-nurse-jobs-in-jaipur': {
+    title: 'Staff Nurse Jobs in Jaipur | GNM, ANM, BSc Nursing, ICU - JobsNia.com',
+    description:
+      'Latest verified Staff Nurse (GNM, ANM, BSc Nursing), ICU Nurse, OT Nurse, NICU & Nursing In-Charge jobs in Jaipur, Rajasthan on JobsNia.com by Vardhman Consultancy Services.',
+    path: '/staff-nurse-jobs-in-jaipur',
   },
 };
 
@@ -748,7 +880,8 @@ function buildHtmlJobDescription(job: JobListing, cleanLocation: string): string
   return [
     ...paragraphs,
     `<ul>${bulletItems.join('')}</ul>`,
-    '<p><strong>100% Free Placement:</strong> No charges for candidates. Apply online directly through Jobsnia.com by Vardhman Consultancy Services (Jaipur, Est. 2012).</p>',
+    '<p><strong>100% Free Placement:</strong> No charges for candidates. Apply online directly through JobsNia.com.</p>',
+    '<p>Posted by Vardhman Consultancy Services via JobsNia.com.</p>',
   ].join('');
 }
 
@@ -867,8 +1000,14 @@ export function buildJobPostingSchema(
     hiringOrganization: {
       '@type': 'Organization',
       name: 'Vardhman Consultancy Services',
-      sameAs: SITE_ORIGIN,
+      sameAs: 'https://www.vardhmanconsultancy.com/',
       logo: BRAND_LOGO_IMAGE,
+      email: 'info@vardhmanconsultancy.com',
+      parentOrganization: {
+        '@type': 'Organization',
+        name: 'Vardhman Consultancy Services',
+        url: 'https://www.vardhmanconsultancy.com/',
+      },
       address: {
         '@type': 'PostalAddress',
         addressLocality: 'Jaipur',
@@ -988,6 +1127,28 @@ const PAGE_BREADCRUMB_LABELS: Partial<Record<PortalPageView, string>> = {
   'healthcare-jobs-india': 'Healthcare & Hospital Jobs in India',
   'hire-doctors-and-healthcare-staff': 'Hire Doctors & Healthcare Staff',
   'pharma-recruitment-and-executive-search': 'Pharma Recruitment & Executive Search',
+  'doctor-jobs': 'Doctor Jobs in India',
+  'nurse-jobs': 'Nurse & Hospital Jobs in India',
+  'pharma-jobs': 'Pharma Jobs in India',
+  'mr-jobs': 'MR Jobs in India',
+  'fresher-jobs': 'Fresher Healthcare & Pharma Jobs',
+  'jobs-in-jaipur': 'Jobs in Jaipur',
+  'jobs-in-delhi': 'Jobs in Delhi NCR',
+  'jobs-in-mumbai': 'Jobs in Mumbai',
+  'jobs-in-bangalore': 'Jobs in Bangalore',
+  'jobs-in-hyderabad': 'Jobs in Hyderabad',
+  'jobs-in-pune': 'Jobs in Pune',
+  'jobs-in-ahmedabad': 'Jobs in Ahmedabad',
+  'jobs-in-lucknow': 'Jobs in Lucknow',
+  'jobs-in-india': 'Jobs in India',
+  'cardiologist-jobs-in-delhi': 'Cardiologist Jobs in Delhi',
+  'mr-jobs-in-jaipur': 'MR Jobs in Jaipur',
+  'pharma-jobs-in-mumbai': 'Pharma Jobs in Mumbai',
+  'doctor-jobs-in-jaipur': 'Doctor Jobs in Jaipur',
+  'nurse-jobs-in-delhi': 'Nurse Jobs in Delhi',
+  'pharma-jobs-in-ahmedabad': 'Pharma Jobs in Ahmedabad',
+  'hospital-jobs-in-hyderabad': 'Hospital Jobs in Hyderabad',
+  'staff-nurse-jobs-in-jaipur': 'Staff Nurse Jobs in Jaipur',
 };
 
 export function buildPageBreadcrumbSchema(

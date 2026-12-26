@@ -6,6 +6,12 @@ import {
   SpecialtyPageId,
 } from '../constants/specialtyLandingData';
 import {
+  buildSeoHubFaqSchema,
+  filterJobsForSeoHub,
+  isSeoHubPageId,
+  SEO_HUB_PAGES,
+} from '../constants/seoHubPagesData';
+import {
   BRAND_NAME,
   buildJobBreadcrumbSchema,
   buildJobListSchema,
@@ -123,6 +129,42 @@ export function updateSeoForRoute(options: {
       }
     }
     if (pageBreadcrumb) {
+      nodes.push(stripContext(pageBreadcrumb));
+    }
+    schemaPayload = {
+      '@context': 'https://schema.org',
+      '@graph': nodes,
+    };
+  } else if (isSeoHubPageId(page)) {
+    const hubCfg = SEO_HUB_PAGES[page];
+    const nodes: Array<Record<string, unknown>> = [
+      stripContext(buildSeoHubFaqSchema(page)),
+    ];
+    const matchedJobs = filterJobsForSeoHub(approvedJobs, page);
+    if (matchedJobs.length > 0) {
+      nodes.push(stripContext(buildJobListSchema(matchedJobs, approvedJobs, hubCfg.h1)));
+    }
+    if (hubCfg.parentCategoryId && hubCfg.parentCategoryId in SEO_HUB_PAGES) {
+      const parentCfg = SEO_HUB_PAGES[hubCfg.parentCategoryId];
+      nodes.push({
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+          {
+            '@type': 'ListItem',
+            position: 2,
+            name: parentCfg.label,
+            item: `${SITE_ORIGIN}${parentCfg.path}`,
+          },
+          {
+            '@type': 'ListItem',
+            position: 3,
+            name: hubCfg.label,
+            item: `${SITE_ORIGIN}${hubCfg.path}`,
+          },
+        ],
+      });
+    } else if (pageBreadcrumb) {
       nodes.push(stripContext(pageBreadcrumb));
     }
     schemaPayload = {

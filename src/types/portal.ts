@@ -65,7 +65,29 @@ export type PortalPageView =
   | 'pharmaceutical-jobs-india'
   | 'healthcare-jobs-india'
   | 'hire-doctors-and-healthcare-staff'
-  | 'pharma-recruitment-and-executive-search';
+  | 'pharma-recruitment-and-executive-search'
+  | 'doctor-jobs'
+  | 'nurse-jobs'
+  | 'pharma-jobs'
+  | 'mr-jobs'
+  | 'fresher-jobs'
+  | 'jobs-in-jaipur'
+  | 'jobs-in-delhi'
+  | 'jobs-in-mumbai'
+  | 'jobs-in-bangalore'
+  | 'jobs-in-hyderabad'
+  | 'jobs-in-pune'
+  | 'jobs-in-ahmedabad'
+  | 'jobs-in-lucknow'
+  | 'jobs-in-india'
+  | 'cardiologist-jobs-in-delhi'
+  | 'mr-jobs-in-jaipur'
+  | 'pharma-jobs-in-mumbai'
+  | 'doctor-jobs-in-jaipur'
+  | 'nurse-jobs-in-delhi'
+  | 'pharma-jobs-in-ahmedabad'
+  | 'hospital-jobs-in-hyderabad'
+  | 'staff-nurse-jobs-in-jaipur';
 
 export interface CongratulationsContext {
   type: 'register' | 'apply';

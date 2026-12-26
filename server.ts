@@ -30,6 +30,13 @@ import {
   SPECIALTY_PAGES,
   type SpecialtyPageId,
 } from './src/constants/specialtyLandingData.ts';
+import {
+  buildSeoHubFaqSchema,
+  filterJobsForSeoHub,
+  isSeoHubPageId,
+  SEO_HUB_PAGE_IDS,
+  SEO_HUB_PAGES,
+} from './src/constants/seoHubPagesData.ts';
 
 dotenv.config();
 
@@ -1424,6 +1431,36 @@ function toPublicInsightPost(post: StoredInsightPost, viewerActorId: string | nu
 async function startServer() {
   ensureDataDirs();
   const app = express();
+  app.set('trust proxy', 1);
+
+  // One-domain 301 canonical redirect: www.jobsnia.com & production http:// -> https://jobsnia.com
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const hostNoPort = rawHost.split(':')[0];
+    const isLocalOrPreview =
+      !hostNoPort ||
+      hostNoPort === 'localhost' ||
+      hostNoPort === '127.0.0.1' ||
+      hostNoPort.endsWith('.run.app');
+
+    if (!isLocalOrPreview) {
+      const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      const isWww = hostNoPort === 'www.jobsnia.com';
+      const isInsecureProd = hostNoPort === 'jobsnia.com' && forwardedProto === 'http';
+      if (isWww || isInsecureProd) {
+        res.redirect(301, `https://jobsnia.com${req.originalUrl}`);
+        return;
+      }
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '16mb' }));
 
   const ALLOWED_CORS_ORIGINS = new Set([
@@ -6518,6 +6555,9 @@ async function startServer() {
     ) {
       return { page: clean, jobSlugOrId: null };
     }
+    if (isSeoHubPageId(clean)) {
+      return { page: clean, jobSlugOrId: null };
+    }
     return { page: 'home', jobSlugOrId: null };
   }
 
@@ -6557,12 +6597,17 @@ async function startServer() {
       ${job.qualification ? `<p><strong>Qualification:</strong> ${escapeHtmlText(job.qualification)}</p>` : ''}
       ${paragraphs}
       ${skillsHtml}
-      <p>No charges for candidates. Apply free via <a href="${escapeHtmlText(canonicalPath)}">Jobsnia.com</a>.</p>
+      <p>No charges for candidates. Apply free via <a href="${escapeHtmlText(canonicalPath)}">JobsNia.com</a>.</p>
+      <p><strong>Posted by Vardhman Consultancy Services via JobsNia.com.</strong></p>
       <nav aria-label="Job categories">
         <a href="/search-jobs">All Jobs in India</a> |
-        <a href="/doctor-jobs-india">Doctor Jobs in India</a> |
-        <a href="/pharmaceutical-jobs-india">Pharmaceutical Jobs in India</a> |
-        <a href="/healthcare-jobs-india">Healthcare &amp; Hospital Jobs in India</a>
+        <a href="/doctor-jobs">Doctor Jobs</a> |
+        <a href="/nurse-jobs">Nurse Jobs</a> |
+        <a href="/pharma-jobs">Pharma Jobs</a> |
+        <a href="/mr-jobs">MR Jobs</a> |
+        <a href="/fresher-jobs">Fresher Jobs</a> |
+        <a href="/jobs-in-jaipur">Jobs in Jaipur</a> |
+        <a href="/jobs-in-india">All India Jobs</a>
       </nav>
     </main></noscript>`;
   }
@@ -6678,6 +6723,74 @@ async function startServer() {
         '@graph': nodes,
       };
       jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(graphSchema)}</script>`;
+    } else if (isSeoHubPageId(page)) {
+      const hubCfg = SEO_HUB_PAGES[page];
+      const nodes: Array<Record<string, unknown>> = [
+        stripJsonLdContext(buildSeoHubFaqSchema(page)),
+      ];
+      const matchedJobs = filterJobsForSeoHub(allJobs, page);
+      if (matchedJobs.length > 0) {
+        nodes.push(
+          stripJsonLdContext(buildJobListSchema(matchedJobs, allJobs, hubCfg.h1))
+        );
+      }
+      if (hubCfg.parentCategoryId && hubCfg.parentCategoryId in SEO_HUB_PAGES) {
+        const parentCfg = SEO_HUB_PAGES[hubCfg.parentCategoryId];
+        nodes.push({
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+            {
+              '@type': 'ListItem',
+              position: 2,
+              name: parentCfg.label,
+              item: `${SITE_ORIGIN}${parentCfg.path}`,
+            },
+            {
+              '@type': 'ListItem',
+              position: 3,
+              name: hubCfg.label,
+              item: `${SITE_ORIGIN}${hubCfg.path}`,
+            },
+          ],
+        });
+      } else if (pageBreadcrumb) {
+        nodes.push(stripJsonLdContext(pageBreadcrumb));
+      }
+      const graphSchema = {
+        '@context': 'https://schema.org',
+        '@graph': nodes,
+      };
+      jobSchemaScript = `\n    <script id="jobsnia-dynamic-jsonld" type="application/ld+json">${safeJsonForHtmlScript(graphSchema)}</script>`;
+      const listToShow = matchedJobs.length > 0 ? matchedJobs : allJobs;
+      const faqsHtml = hubCfg.faqs
+        .map((f) => `<dt><strong>${escapeHtmlText(f.question)}</strong></dt><dd>${escapeHtmlText(f.answer)}</dd>`)
+        .join('');
+      const linksHtml = listToShow
+        .slice(0, 30)
+        .map((job) => {
+          const href = buildJobPath(job, allJobs);
+          return `<li><a href="${escapeHtmlText(href)}">${escapeHtmlText(job.title)} — ${escapeHtmlText(job.location || 'India')}</a></li>`;
+        })
+        .join('');
+      noscriptBodyHtml = `\n    <noscript><main style="max-width:900px;margin:24px auto;padding:16px;font-family:sans-serif">
+      <h1>${escapeHtmlText(hubCfg.h1)}</h1>
+      <p>${escapeHtmlText(hubCfg.aeoAnswer)}</p>
+      <p><strong>Operated by Vardhman Consultancy Services, Jaipur (Est. 2012).</strong> No charges for candidates.</p>
+      ${linksHtml ? `<h2>Active Verified Jobs</h2><ul>${linksHtml}</ul>` : ''}
+      <h2>Frequently Asked Questions</h2><dl>${faqsHtml}</dl>
+      <nav aria-label="JobsNia directories">
+        <a href="/doctor-jobs">Doctor Jobs</a> |
+        <a href="/nurse-jobs">Nurse Jobs</a> |
+        <a href="/pharma-jobs">Pharma Jobs</a> |
+        <a href="/mr-jobs">MR Jobs</a> |
+        <a href="/fresher-jobs">Fresher Jobs</a> |
+        <a href="/jobs-in-jaipur">Jobs in Jaipur</a> |
+        <a href="/jobs-in-delhi">Jobs in Delhi</a> |
+        <a href="/jobs-in-mumbai">Jobs in Mumbai</a> |
+        <a href="/jobs-in-india">All India Jobs</a>
+      </nav>
+    </main></noscript>`;
     } else if (page === 'search-jobs') {
       const nodes: Array<Record<string, unknown>> = [];
       if (allJobs.length > 0) {
@@ -6804,8 +6917,39 @@ async function startServer() {
         'Disallow: /employer-dashboard',
         'Disallow: /admin-dashboard',
         'Disallow: /admin',
+        'Disallow: /login',
         '',
-        'Sitemap: https://www.jobsnia.com/sitemap.xml',
+        'User-agent: Googlebot',
+        'Allow: /',
+        '',
+        'User-agent: Bingbot',
+        'Allow: /',
+        '',
+        'User-agent: GPTBot',
+        'Allow: /',
+        '',
+        'User-agent: OAI-SearchBot',
+        'Allow: /',
+        '',
+        'User-agent: ChatGPT-User',
+        'Allow: /',
+        '',
+        'User-agent: ClaudeBot',
+        'Allow: /',
+        '',
+        'User-agent: PerplexityBot',
+        'Allow: /',
+        '',
+        'User-agent: Google-Extended',
+        'Allow: /',
+        '',
+        'User-agent: Meta-ExternalAgent',
+        'Allow: /',
+        '',
+        'User-agent: FacebookBot',
+        'Allow: /',
+        '',
+        'Sitemap: https://jobsnia.com/sitemap.xml',
       ].join('\n')
     );
   });
@@ -6829,6 +6973,11 @@ async function startServer() {
       { path: '/healthcare-jobs-india', changefreq: 'daily', priority: '0.9' },
       { path: '/hire-doctors-and-healthcare-staff', changefreq: 'weekly', priority: '0.85' },
       { path: '/pharma-recruitment-and-executive-search', changefreq: 'weekly', priority: '0.85' },
+      ...SEO_HUB_PAGE_IDS.map((id) => ({
+        path: `/${id}`,
+        changefreq: 'daily',
+        priority: SEO_HUB_PAGES[id].kind === 'category' ? '0.95' : SEO_HUB_PAGES[id].kind === 'location' ? '0.9' : '0.88',
+      })),
       { path: '/register', changefreq: 'monthly', priority: '0.7' },
     ];
 

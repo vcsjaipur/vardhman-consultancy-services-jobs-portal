@@ -91,16 +91,16 @@ export default defineConfig(() => {
       transformer: 'lightningcss' as const,
       lightningcss: {
         targets: {
-          chrome: 87 << 16,
-          edge: 88 << 16,
-          firefox: 78 << 16,
-          safari: 14 << 16,
+          chrome: 70 << 16,
+          edge: 79 << 16,
+          firefox: 68 << 16,
+          safari: 12 << 16,
         },
       },
     },
     build: {
-      target: ['es2019', 'chrome87', 'edge88', 'firefox78', 'safari14'],
-      cssTarget: ['chrome87', 'edge88', 'firefox78', 'safari14'],
+      target: ['es2018', 'chrome70', 'edge79', 'firefox68', 'safari12'],
+      cssTarget: ['chrome70', 'edge79', 'firefox68', 'safari12'],
       cssMinify: 'lightningcss' as const,
     },
     resolve: {

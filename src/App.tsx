@@ -24,6 +24,7 @@ import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
 import { ReferAndEarnPage } from './components/ReferAndEarnPage';
 import { RegisterPage } from './components/RegisterPage';
 import { SearchJobsPage } from './components/SearchJobsPage';
+import { SeoHubPage } from './components/SeoHubPage';
 import { SkillTestModal } from './components/SkillTestModal';
 import { SpecialtyLandingPage } from './components/SpecialtyLandingPage';
 import { VcsInsightsPage } from './components/VcsInsightsPage';
@@ -34,6 +35,10 @@ import {
   SPECIALTY_PAGES,
   SpecialtyPageId,
 } from './constants/specialtyLandingData';
+import {
+  isSeoHubPageId,
+  type SeoHubPageId,
+} from './constants/seoHubPagesData';
 import {
   AdminErrorNotification,
   CandidateProfile,
@@ -251,6 +256,9 @@ function parseRouteFromHash(): {
   ) {
     return { page: clean, jobId: null };
   }
+  if (isSeoHubPageId(clean)) {
+    return { page: clean, jobId: null };
+  }
   if (rawHash.startsWith('#job/')) {
     const id = decodeURIComponent(rawHash.slice('#job/'.length));
     return { page: 'job-details', jobId: id || null, jobSlug: id || null };
@@ -352,6 +360,9 @@ function parseRouteFromHash(): {
     cleanPath === 'hire-doctors-and-healthcare-staff' ||
     cleanPath === 'pharma-recruitment-and-executive-search'
   ) {
+    return { page: cleanPath, jobId: null };
+  }
+  if (isSeoHubPageId(cleanPath)) {
     return { page: cleanPath, jobId: null };
   }
   if (window.location.pathname.startsWith('/job/')) {
@@ -1307,7 +1318,8 @@ export default function App() {
       | 'congratulations'
       | 'vcs-insights'
       | 'refer-and-earn'
-      | SpecialtyPageId,
+      | SpecialtyPageId
+      | SeoHubPageId,
     routeTarget: string
   ) => {
     setCurrentPage(page);
@@ -1427,6 +1439,11 @@ export default function App() {
     ) {
       void loadApprovedJobs();
     }
+    navigateToHashPage(pageId, `/${pageId}`);
+  };
+
+  const handleNavigateSeoHub = (pageId: SeoHubPageId) => {
+    void loadApprovedJobs();
     navigateToHashPage(pageId, `/${pageId}`);
   };
 
@@ -2277,6 +2294,18 @@ export default function App() {
             onEmployerLogin={() => handleNavigateLogin('employer')}
             onOpenModal={handleOpenPortalActionModal}
             onBackHome={() => navigateToHome()}
+          />
+        )}
+
+        {isSeoHubPageId(currentPage) && (
+          <SeoHubPage
+            pageId={currentPage}
+            jobs={approvedJobs}
+            onNavigateHome={() => navigateToHome()}
+            onNavigateSearchJobs={handleNavigateSearchJobs}
+            onNavigateHub={handleNavigateSeoHub}
+            onOpenJob={(job) => handleSelectJob(job.id)}
+            onNavigatePostJob={handlePostJobAction}
           />
         )}
       </main>

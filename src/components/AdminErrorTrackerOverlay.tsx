@@ -95,7 +95,20 @@ export function AdminErrorTrackerOverlay({
       })),
     };
     try {
-      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      const reportText = JSON.stringify(payload, null, 2);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(reportText);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = reportText;
+        textarea.setAttribute('readonly', 'true');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
       setCopiedReport(true);
       window.setTimeout(() => setCopiedReport(false), 2000);
     } catch {
