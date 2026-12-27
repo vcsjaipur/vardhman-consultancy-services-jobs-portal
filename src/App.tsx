@@ -39,7 +39,7 @@ import {
   isSeoHubPageId,
   type SeoHubPageId,
 } from './constants/seoHubPagesData';
-import { isAdminEmail } from './constants/adminConfig';
+import { isAdminEmail, normalizeAdminDisplayName } from './constants/adminConfig';
 import {
   AdminErrorNotification,
   CandidateProfile,
@@ -63,6 +63,7 @@ import {
 import {
   addInsightComment,
   ApiRequestError,
+  clearStoredAuthSession,
   createInsightPost,
   deleteCandidateSearchHistory,
   deleteInsightComment,
@@ -586,9 +587,25 @@ export default function App() {
   });
   const keywordInputRef = useRef<HTMLInputElement | null>(null);
   const restoringGoogleRef = useRef(false);
+  const isLoggingOutRef = useRef(false);
   const sharedActiveJobsRef = useRef<JobListing[]>([]);
   const primaryPublicJobsRef = useRef<JobListing[]>([]);
   const opsPortalJobsRef = useRef<JobListing[]>([]);
+
+  const normalizeCandidateProfile = (profile: CandidateProfile): CandidateProfile =>
+    isAdminEmail(profile.email)
+      ? {
+          ...profile,
+          role: 'admin',
+          name: normalizeAdminDisplayName(profile.name, profile.email),
+        }
+      : profile;
+
+  const handleCandidateUpdated = (updated: CandidateProfile) => {
+    const normalized = normalizeCandidateProfile(updated);
+    setCachedCandidateProfile(normalized);
+    setCandidate(normalized);
+  };
 
   const applyMergedApprovedJobs = () => {
     const merged = mergeJobsLists(
@@ -730,6 +747,9 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (isLoggingOutRef.current && user) {
+        return;
+      }
       setFirebaseUser(user);
     });
     const unsubscribeVisitors = subscribeCumulativeVisitorsFromFirestore(
@@ -820,12 +840,13 @@ export default function App() {
 
     let active = true;
     fetchCurrentCandidate().then((profile) => {
-      if (!active || !profile) return;
-      setCandidate(profile);
+      if (!active || !profile || isLoggingOutRef.current) return;
+      const normalized = normalizeCandidateProfile(profile);
+      setCandidate(normalized);
       loadApplicationsForCandidate();
       loadEmployerJobsList();
       loadInsightsFeed();
-      if (profile.role === 'admin') {
+      if (normalized.role === 'admin') {
         void loadAdminJobsList();
       }
     });
@@ -833,14 +854,16 @@ export default function App() {
     const refreshCrossDeviceLiveData = () => {
       void loadApprovedJobs();
       loadInsightsFeed();
+      if (isLoggingOutRef.current) return;
       fetchCurrentCandidate().then((profile) => {
-        if (!active || !profile) return;
-        setCandidate(profile);
-        if (profile.role === 'candidate') {
+        if (!active || !profile || isLoggingOutRef.current) return;
+        const normalized = normalizeCandidateProfile(profile);
+        setCandidate(normalized);
+        if (normalized.role === 'candidate') {
           void loadApplicationsForCandidate();
-        } else if (profile.role === 'employer') {
+        } else if (normalized.role === 'employer') {
           void loadEmployerJobsList();
-        } else if (profile.role === 'admin') {
+        } else if (normalized.role === 'admin') {
           void loadAdminJobsList();
         }
       });
@@ -879,6 +902,7 @@ export default function App() {
   }, [candidate?.id, candidate?.searchHistory]);
 
   useEffect(() => {
+    if (isLoggingOutRef.current) return;
     if (
       firebaseUser &&
       firebaseUser.emailVerified &&
@@ -894,18 +918,22 @@ export default function App() {
         .getIdToken()
         .then((idToken) => loginWithGoogleToken(idToken, targetRole))
         .then((res) => {
+          if (isLoggingOutRef.current || !auth.currentUser) return;
           if (res?.candidate) {
-            setCandidate(res.candidate);
+            setCandidate(normalizeCandidateProfile(res.candidate));
             return;
           }
           return resolveGoogleUserProfileFromFirestore(firebaseUser, targetRole).then(
             (profile) => {
-              setCachedCandidateProfile(profile);
-              setCandidate(profile);
+              if (isLoggingOutRef.current || !auth.currentUser) return;
+              const normalized = normalizeCandidateProfile(profile);
+              setCachedCandidateProfile(normalized);
+              setCandidate(normalized);
             }
           );
         })
         .catch(async (err) => {
+          if (isLoggingOutRef.current || !auth.currentUser) return;
           if (
             err instanceof ApiRequestError &&
             (err.code === 'ROLE_CONFLICT' || err.status === 409)
@@ -919,6 +947,7 @@ export default function App() {
               email,
               targetRole,
             });
+            if (isLoggingOutRef.current || !auth.currentUser) return;
             if (conflict && !isAdminEmail(email)) {
               setStoredToken(null);
               await signOut(auth).catch(() => {});
@@ -928,8 +957,10 @@ export default function App() {
               firebaseUser,
               targetRole
             );
-            setCachedCandidateProfile(profile);
-            setCandidate(profile);
+            if (isLoggingOutRef.current || !auth.currentUser) return;
+            const normalized = normalizeCandidateProfile(profile);
+            setCachedCandidateProfile(normalized);
+            setCandidate(normalized);
           } catch {
             // Keep unauthenticated if cross-role or Firestore lookup blocks
           }
@@ -938,14 +969,27 @@ export default function App() {
           restoringGoogleRef.current = false;
         });
     }
-    if (
+    if (candidate && isAdminEmail(candidate.email)) {
+      const normalized = normalizeCandidateProfile(candidate);
+      if (candidate.role !== 'admin' || candidate.name !== normalized.name) {
+        setCachedCandidateProfile(normalized);
+        setCandidate(normalized);
+        if (firebaseUser && firebaseUser.emailVerified) {
+          void syncUserProfileToFirestore(normalized).catch(() => {});
+        }
+      }
+    } else if (
       firebaseUser &&
       firebaseUser.emailVerified &&
       candidate &&
       isAdminEmail(firebaseUser.email) &&
       candidate.role !== 'admin'
     ) {
-      const upgradedAdmin: CandidateProfile = { ...candidate, role: 'admin' };
+      const upgradedAdmin = normalizeCandidateProfile({
+        ...candidate,
+        email: String(firebaseUser.email || candidate.email).trim().toLowerCase(),
+        role: 'admin',
+      });
       setCachedCandidateProfile(upgradedAdmin);
       setCandidate(upgradedAdmin);
       void syncUserProfileToFirestore(upgradedAdmin).catch(() => {});
@@ -1236,6 +1280,20 @@ export default function App() {
   useEffect(() => {
     if (!candidate) return;
     if (
+      (candidate.role === 'admin' || isAdminEmail(candidate.email)) &&
+      (currentPage === 'login' ||
+        currentPage === 'register' ||
+        currentPage === 'dashboard' ||
+        currentPage === 'employer-dashboard')
+    ) {
+      setCurrentPage('admin-dashboard');
+      setSelectedJobId(null);
+      setSelectedJobSlug(null);
+      if (window.location.pathname !== '/admin-dashboard' || window.location.hash) {
+        window.history.replaceState(null, '', '/admin-dashboard');
+      }
+    } else if (
+      !isAdminEmail(candidate.email) &&
       candidate.role === 'employer' &&
       (currentPage === 'home' ||
         currentPage === 'login' ||
@@ -1255,6 +1313,7 @@ export default function App() {
         window.history.replaceState(null, '', '/employer-dashboard');
       }
     } else if (
+      !isAdminEmail(candidate.email) &&
       candidate.role === 'candidate' &&
       (currentPage === 'login' ||
         currentPage === 'register' ||
@@ -1267,19 +1326,6 @@ export default function App() {
       setSelectedJobSlug(null);
       if (window.location.pathname !== '/dashboard' || window.location.hash) {
         window.history.replaceState(null, '', '/dashboard');
-      }
-    } else if (
-      (candidate.role === 'admin' || isAdminEmail(candidate.email)) &&
-      (currentPage === 'login' ||
-        currentPage === 'register' ||
-        currentPage === 'dashboard' ||
-        currentPage === 'employer-dashboard')
-    ) {
-      setCurrentPage('admin-dashboard');
-      setSelectedJobId(null);
-      setSelectedJobSlug(null);
-      if (window.location.pathname !== '/admin-dashboard' || window.location.hash) {
-        window.history.replaceState(null, '', '/admin-dashboard');
       }
     }
   }, [candidate, currentPage]);
@@ -1697,9 +1743,7 @@ export default function App() {
     source: 'register' | 'login' | 'register-browse' = 'login',
     initialJob?: JobListing | null
   ) => {
-    const normalizedUser: CandidateProfile = isAdminEmail(loggedInUser.email)
-      ? { ...loggedInUser, role: 'admin' }
-      : loggedInUser;
+    const normalizedUser = normalizeCandidateProfile(loggedInUser);
     if (normalizedUser.role === 'admin') {
       setCachedCandidateProfile(normalizedUser);
     }
@@ -1767,10 +1811,10 @@ export default function App() {
     }
 
     if (!adminProfile) {
-      adminProfile = {
+      adminProfile = normalizeCandidateProfile({
         id: cred.user.uid,
         role: 'admin',
-        name: cred.user.displayName || 'Vardhman Consultancy Owner',
+        name: cred.user.displayName || 'Vikas Jain (Owner / Admin)',
         email,
         phone: cred.user.phoneNumber || '',
         city: 'Jaipur',
@@ -1779,7 +1823,10 @@ export default function App() {
         resumeFileName: null,
         resumeUpdatedAt: null,
         createdAt: new Date().toISOString(),
-      };
+      });
+      setCachedCandidateProfile(adminProfile);
+    } else {
+      adminProfile = normalizeCandidateProfile(adminProfile);
       setCachedCandidateProfile(adminProfile);
     }
 
@@ -1788,25 +1835,41 @@ export default function App() {
     navigateToHashPage('admin-dashboard', '#admin-dashboard');
   };
 
-  const handleLogout = () => {
-    void signOut(auth).catch(() => {});
-    setStoredToken(null);
-    setCandidate(null);
-    setApplications([]);
-    setEmployerJobs([]);
-    setEmployerApplications([]);
-    setAdminJobs([]);
-    setAdminApplications([]);
-    setRegisteredUsers([]);
-    setClientQueries([]);
-    setAdminErrors([]);
-    setAutoApproveEnabled(false);
-    setPendingApplyJob(null);
-    setPendingPostJob(false);
-    setBuiltResumeFile(null);
-    setBuildResumeReturnContext(null);
-    loadInsightsFeed();
-    navigateToHome();
+  const handleLogout = async () => {
+    isLoggingOutRef.current = true;
+    restoringGoogleRef.current = true;
+    try {
+      clearStoredAuthSession();
+      setFirebaseUser(null);
+      setCandidate(null);
+      setApplications([]);
+      setEmployerJobs([]);
+      setEmployerApplications([]);
+      setAdminJobs([]);
+      setAdminApplications([]);
+      setRegisteredUsers([]);
+      setClientQueries([]);
+      setAdminErrors([]);
+      setAutoApproveEnabled(false);
+      setPendingApplyJob(null);
+      setPendingPostJob(false);
+      setBuiltResumeFile(null);
+      setBuildResumeReturnContext(null);
+      navigateToHome();
+      await signOut(auth).catch(() => {});
+      if (auth.currentUser) {
+        await auth.updateCurrentUser(null).catch(() => {});
+      }
+      clearStoredAuthSession();
+      setFirebaseUser(null);
+      setCandidate(null);
+      loadInsightsFeed();
+    } finally {
+      window.setTimeout(() => {
+        isLoggingOutRef.current = false;
+        restoringGoogleRef.current = false;
+      }, 250);
+    }
   };
 
   const handleDismissAdminError = (errorId: string) => {
@@ -2114,13 +2177,13 @@ export default function App() {
           />
         )}
 
-        {currentPage === 'dashboard' && (
+        {currentPage === 'dashboard' && !isAdminEmail(candidate?.email) && (
           <DashboardPage
             candidate={candidate}
             applications={applications}
             approvedJobs={approvedJobs}
             isLoadingApplications={isLoadingApplications}
-            onCandidateUpdated={setCandidate}
+            onCandidateUpdated={handleCandidateUpdated}
             onApplicationsAdded={(newApps) =>
               setApplications((prev) => [
                 ...newApps,
@@ -2150,14 +2213,14 @@ export default function App() {
           />
         )}
 
-        {currentPage === 'employer-dashboard' && (
+        {currentPage === 'employer-dashboard' && !isAdminEmail(candidate?.email) && (
           <EmployerDashboardPage
             candidate={candidate}
             jobs={employerJobs}
             applications={employerApplications}
             isLoading={isLoadingEmployerJobs}
             isLoadingApplications={isLoadingEmployerApplications}
-            onCandidateUpdated={setCandidate}
+            onCandidateUpdated={handleCandidateUpdated}
             onPostNewJob={handlePostJobAction}
             onJobPosted={handleJobPosted}
             onSelectJob={handleSelectJob}

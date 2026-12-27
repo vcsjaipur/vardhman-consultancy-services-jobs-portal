@@ -33,7 +33,7 @@ import {
 } from '../types/portal';
 import { buildFirestoreSubscriptionError } from './adminErrorTracker';
 import { CONFIDENTIAL_COMPANY_LABEL } from './jobHelpers';
-import { isAdminEmail } from '../constants/adminConfig';
+import { isAdminEmail, normalizeAdminDisplayName } from '../constants/adminConfig';
 
 export const JOBS_PER_PAGE = 20;
 
@@ -805,6 +805,10 @@ export async function syncUserProfileToFirestore(profile: CandidateProfile): Pro
     if (!snap.exists()) {
       await setDoc(ref, {
         ...baseData,
+        name: isAdminEmail(profile.email)
+          ? normalizeAdminDisplayName(profile.name, profile.email)
+          : baseData.name,
+        role: isAdminEmail(profile.email) ? 'admin' : profile.role,
         createdAt: serverTimestamp(),
       });
     } else {
@@ -812,6 +816,9 @@ export async function syncUserProfileToFirestore(profile: CandidateProfile): Pro
         ref,
         {
           ...baseData,
+          name: isAdminEmail(profile.email)
+            ? normalizeAdminDisplayName(profile.name, profile.email)
+            : baseData.name,
           role: isAdminEmail(profile.email) ? 'admin' : snap.data().role || profile.role,
           createdAt: snap.data().createdAt,
         },
@@ -863,15 +870,19 @@ export async function resolveGoogleUserProfileFromFirestore(
 
   const fallbackName =
     resolvedRole === 'admin'
-      ? 'Vardhman Consultancy Owner'
+      ? 'Vikas Jain (Owner / Admin)'
       : resolvedRole === 'employer'
         ? 'Employer Account'
         : 'Candidate';
 
+  const rawName = String(existingData?.name || firebaseUser.displayName || fallbackName).trim();
   const profile: CandidateProfile = {
     id: uid,
     role: resolvedRole,
-    name: String(existingData?.name || firebaseUser.displayName || fallbackName).trim(),
+    name:
+      resolvedRole === 'admin'
+        ? normalizeAdminDisplayName(rawName, email)
+        : rawName,
     email: String(existingData?.email || email).trim().toLowerCase(),
     phone: String(existingData?.phone || firebaseUser.phoneNumber || '').trim(),
     city: String(existingData?.city || (resolvedRole === 'admin' ? 'Jaipur' : 'India')).trim(),

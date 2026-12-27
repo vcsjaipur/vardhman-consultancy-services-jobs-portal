@@ -28,7 +28,7 @@ import {
   registerOfflineAuthProviders,
 } from './offlineSyncManager';
 import { auth, getFreshIdToken } from '../firebase';
-import { isAdminEmail } from '../constants/adminConfig';
+import { isAdminEmail, normalizeAdminDisplayName } from '../constants/adminConfig';
 
 const TOKEN_STORAGE_KEY = 'vcs_candidate_session_token';
 const PROFILE_CACHE_KEY = 'vcs_cached_candidate_profile_v1';
@@ -169,7 +169,14 @@ export async function ensureApiAuthToken(forceRefresh = false): Promise<string |
             setStoredToken(data.token);
             if (data.candidate) {
               const normalizedCandidate = isAdminEmail(data.candidate.email)
-                ? { ...data.candidate, role: 'admin' as const }
+                ? {
+                    ...data.candidate,
+                    role: 'admin' as const,
+                    name: normalizeAdminDisplayName(
+                      data.candidate.name,
+                      data.candidate.email
+                    ),
+                  }
                 : data.candidate;
               setCachedCandidateProfile(normalizedCandidate);
             }
@@ -193,7 +200,19 @@ export function getCachedCandidateProfile(): CandidateProfile | null {
     const raw = window.localStorage.getItem(PROFILE_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CandidateProfile | null;
-    return parsed && typeof parsed.id === 'string' ? parsed : null;
+    if (!parsed || typeof parsed.id !== 'string') return null;
+    if (isAdminEmail(parsed.email)) {
+      const normalized: CandidateProfile = {
+        ...parsed,
+        role: 'admin',
+        name: normalizeAdminDisplayName(parsed.name, parsed.email),
+      };
+      if (parsed.role !== 'admin' || parsed.name !== normalized.name) {
+        window.localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(normalized));
+      }
+      return normalized;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -203,7 +222,11 @@ export function setCachedCandidateProfile(profile: CandidateProfile | null): voi
   try {
     if (profile) {
       const normalized = isAdminEmail(profile.email)
-        ? { ...profile, role: 'admin' as const }
+        ? {
+            ...profile,
+            role: 'admin' as const,
+            name: normalizeAdminDisplayName(profile.name, profile.email),
+          }
         : profile;
       window.localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(normalized));
     } else {
@@ -221,10 +244,21 @@ export function setStoredToken(token: string | null): void {
     } else {
       window.localStorage.removeItem(TOKEN_STORAGE_KEY);
       window.localStorage.removeItem(PROFILE_CACHE_KEY);
+      try {
+        window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        window.sessionStorage.removeItem(PROFILE_CACHE_KEY);
+      } catch {
+        // Ignore sessionStorage errors
+      }
     }
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function clearStoredAuthSession(): void {
+  setStoredToken(null);
+  setCachedCandidateProfile(null);
 }
 
 registerOfflineAuthProviders(getStoredToken, getOrCreateVisitorId);
@@ -596,7 +630,14 @@ export async function fetchCurrentCandidate(): Promise<CandidateProfile | null> 
   try {
     const result = await apiRequest<{ candidate: CandidateProfile }>('/api/auth/me');
     const normalized = isAdminEmail(result.candidate.email)
-      ? { ...result.candidate, role: 'admin' as const }
+      ? {
+          ...result.candidate,
+          role: 'admin' as const,
+          name: normalizeAdminDisplayName(
+            result.candidate.name,
+            result.candidate.email
+          ),
+        }
       : result.candidate;
     setCachedCandidateProfile(normalized);
     return normalized;

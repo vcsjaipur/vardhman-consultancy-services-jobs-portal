@@ -15,6 +15,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { isAdminEmail, normalizeAdminDisplayName } from '../constants/adminConfig';
 import { SpecialtyPageId } from '../constants/specialtyLandingData';
 import { CandidateProfile, PortalModalType, PortalPageView } from '../types/portal';
 
@@ -92,9 +93,16 @@ export function Header({
     };
   }, []);
 
-  const isEmployer = candidate?.role === 'employer';
-  const isAdmin = candidate?.role === 'admin';
+  const isAdmin = Boolean(
+    candidate && (candidate.role === 'admin' || isAdminEmail(candidate.email))
+  );
+  const isEmployer = Boolean(candidate && !isAdmin && candidate.role === 'employer');
   const isJobSeekerLoggedIn = Boolean(candidate && !isEmployer && !isAdmin);
+  const headerDisplayName = candidate
+    ? isAdmin
+      ? normalizeAdminDisplayName(candidate.name, candidate.email)
+      : candidate.name
+    : '';
 
   const isDashboardActive =
     currentPage === 'dashboard' ||
@@ -371,10 +379,11 @@ export function Header({
                 <button
                   type="button"
                   onClick={onNavigateDashboard}
-                  className="min-h-[40px] px-3 xl:px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-[#062856] font-semibold text-xs xl:text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 max-w-[165px] xl:max-w-[190px] cursor-pointer transition-colors"
+                  title={isAdmin ? `Owner / Admin (${candidate.email})` : candidate.email}
+                  className="min-h-[40px] px-3 xl:px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-[#062856] font-semibold text-xs xl:text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 max-w-[190px] xl:max-w-[230px] cursor-pointer transition-colors"
                 >
                   <User className="w-4 h-4 text-[#9A6F04] shrink-0" aria-hidden="true" />
-                  <span className="truncate">{candidate.name}</span>
+                  <span className="truncate">{headerDisplayName}</span>
                 </button>
                 <button
                   type="button"
@@ -560,9 +569,12 @@ export function Header({
             <div className="pt-3 border-t border-slate-200 grid grid-cols-2 gap-2.5">
               {candidate ? (
                 <>
-                  <div className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-[#062856] font-semibold text-sm inline-flex items-center justify-center gap-1.5">
+                  <div
+                    title={isAdmin ? `Owner / Admin (${candidate.email})` : candidate.email}
+                    className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-[#062856] font-semibold text-sm inline-flex items-center justify-center gap-1.5"
+                  >
                     <User className="w-4 h-4 text-[#9A6F04] shrink-0" aria-hidden="true" />
-                    <span className="truncate">{candidate.name}</span>
+                    <span className="truncate">{headerDisplayName}</span>
                   </div>
                   <button
                     type="button"
