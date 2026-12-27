@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
-import { isAdminEmail } from '../constants/adminConfig';
+import { isAdminEmail, normalizeAdminDisplayName } from '../constants/adminConfig';
 import { CandidateProfile, UserRole } from '../types/portal';
 import {
   AccountStatusResponse,
@@ -240,14 +240,30 @@ export function LoginPage({
             cred.user,
             effectiveRole
           );
-          setStoredToken(null);
+          if (isAdminEmail(signedInUser.email || email)) {
+            signedInUser = {
+              ...signedInUser,
+              role: 'admin',
+              name: normalizeAdminDisplayName(
+                signedInUser.name,
+                signedInUser.email || email
+              ),
+            };
+          }
           setCachedCandidateProfile(signedInUser);
         } else {
           throw backendErr;
         }
       }
       if (signedInUser && isAdminEmail(signedInUser.email || email)) {
-        signedInUser = { ...signedInUser, role: 'admin' };
+        signedInUser = {
+          ...signedInUser,
+          role: 'admin',
+          name: normalizeAdminDisplayName(
+            signedInUser.name,
+            signedInUser.email || email
+          ),
+        };
         setCachedCandidateProfile(signedInUser);
       }
       if (!signedInUser || !validatePortalAccess(signedInUser)) {
@@ -499,7 +515,11 @@ export function LoginPage({
     try {
       const { candidate } = await loginCandidate(pwdIdentifier.trim(), password);
       const effectiveCandidate: CandidateProfile = isAdminEmail(candidate.email)
-        ? { ...candidate, role: 'admin' }
+        ? {
+            ...candidate,
+            role: 'admin',
+            name: normalizeAdminDisplayName(candidate.name, candidate.email),
+          }
         : candidate;
       if (effectiveCandidate.role === 'admin' || validatePortalAccess(effectiveCandidate)) {
         onSuccess(effectiveCandidate);
@@ -532,7 +552,11 @@ export function LoginPage({
     try {
       const { candidate } = await loginCandidateWithPin(pinIdentifier.trim(), pin.trim());
       const effectiveCandidate: CandidateProfile = isAdminEmail(candidate.email)
-        ? { ...candidate, role: 'admin' }
+        ? {
+            ...candidate,
+            role: 'admin',
+            name: normalizeAdminDisplayName(candidate.name, candidate.email),
+          }
         : candidate;
       if (effectiveCandidate.role === 'admin' || validatePortalAccess(effectiveCandidate)) {
         onSuccess(effectiveCandidate);
@@ -634,7 +658,11 @@ export function LoginPage({
     try {
       const { candidate } = await loginCandidateWithOtp(otpTarget.trim(), otpCode.trim());
       const effectiveCandidate: CandidateProfile = isAdminEmail(candidate.email)
-        ? { ...candidate, role: 'admin' }
+        ? {
+            ...candidate,
+            role: 'admin',
+            name: normalizeAdminDisplayName(candidate.name, candidate.email),
+          }
         : candidate;
       if (effectiveCandidate.role === 'admin' || validatePortalAccess(effectiveCandidate)) {
         onSuccess(effectiveCandidate);

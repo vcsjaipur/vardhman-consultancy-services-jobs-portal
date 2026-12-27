@@ -33,6 +33,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { isAdminEmail } from '../constants/adminConfig';
 import { VCS_TERMS_DOCUMENT } from '../constants/jobSeekerTerms';
 import {
   AdminEmailStatusResponse,
@@ -659,7 +660,7 @@ export function AdminDashboardPage({
     );
   }
 
-  if (candidate.role !== 'admin') {
+  if (candidate.role !== 'admin' && !isAdminEmail(candidate.email)) {
     return (
       <div className="bg-gradient-to-br from-slate-100 via-[#F4F7FB] to-[#E6EEF8] min-h-[calc(100vh-5rem)] border-b border-slate-200">
         <div className="grid grid-cols-3 h-1 w-full" aria-hidden="true">

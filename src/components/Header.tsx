@@ -393,6 +393,11 @@ export function Header({
                   Logout
                 </button>
               </>
+            ) : currentPage === 'admin-dashboard' ? (
+              <span className="min-h-[40px] px-4 py-2 rounded-lg bg-[#062856] text-[#F6D574] text-xs xl:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Owner / Admin Portal</span>
+              </span>
             ) : (
               <>
                 <button
@@ -585,6 +590,11 @@ export function Header({
                     <span>Logout</span>
                   </button>
                 </>
+              ) : currentPage === 'admin-dashboard' ? (
+                <div className="col-span-2 min-h-[44px] px-3 py-2.5 rounded-lg bg-[#062856] text-[#F6D574] font-semibold text-sm inline-flex items-center justify-center gap-2">
+                  <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Owner / Admin Portal</span>
+                </div>
               ) : (
                 <>
                   <button
