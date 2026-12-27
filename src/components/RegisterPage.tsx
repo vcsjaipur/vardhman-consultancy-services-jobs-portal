@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
-import { isAdminEmail } from '../constants/adminConfig';
+import { isAdminEmail, normalizeAdminDisplayName } from '../constants/adminConfig';
 import { CandidateProfile, JobListing, UserRole } from '../types/portal';
 import {
   ApiRequestError,
@@ -321,7 +321,16 @@ export function RegisterPage({
             }
           }
           candidate = await resolveGoogleUserProfileFromFirestore(cred.user, effectiveRole);
-          setStoredToken(null);
+          if (isAdminEmail(candidate.email || googleEmail)) {
+            candidate = {
+              ...candidate,
+              role: 'admin',
+              name: normalizeAdminDisplayName(
+                candidate.name,
+                candidate.email || googleEmail
+              ),
+            };
+          }
           setCachedCandidateProfile(candidate);
         } else {
           throw backendErr;
@@ -340,6 +349,7 @@ export function RegisterPage({
         const adminCandidate: CandidateProfile = {
           ...candidate,
           role: 'admin',
+          name: normalizeAdminDisplayName(candidate.name, candidate.email),
         };
         setCachedCandidateProfile(adminCandidate);
         await finalizeGoogleCandidate(adminCandidate);

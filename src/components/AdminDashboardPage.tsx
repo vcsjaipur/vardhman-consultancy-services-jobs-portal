@@ -1133,7 +1133,7 @@ export function AdminDashboardPage({
               VCS Private Suite:
             </span>
             <a
-              href="https://cvdex.jobsnia.com"
+              href="https://vcs.jobsnath.com/"
               target="_blank"
               rel="noopener noreferrer"
               className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white/12 hover:bg-white/22 border border-white/20 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
@@ -1143,7 +1143,7 @@ export function AdminDashboardPage({
               <ExternalLink className="w-3 h-3 text-slate-300" aria-hidden="true" />
             </a>
             <a
-              href="https://invoices.jobsnia.com"
+              href="https://billing.jobsnath.com/"
               target="_blank"
               rel="noopener noreferrer"
               className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white/12 hover:bg-white/22 border border-white/20 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
@@ -1153,7 +1153,7 @@ export function AdminDashboardPage({
               <ExternalLink className="w-3 h-3 text-slate-300" aria-hidden="true" />
             </a>
             <a
-              href="https://crm.jobsnia.com"
+              href="https://crm.jobsnath.com/"
               target="_blank"
               rel="noopener noreferrer"
               className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white/12 hover:bg-white/22 border border-white/20 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
