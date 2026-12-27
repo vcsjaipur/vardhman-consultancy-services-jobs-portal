@@ -282,11 +282,12 @@ export function RegisterPage({
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       const googleEmail = normalizeEmailInput(cred.user.email || '');
+      const effectiveRole: UserRole = isAdminEmail(googleEmail) ? 'admin' : role;
 
       let candidate: CandidateProfile | null = null;
       try {
-        const idToken = await cred.user.getIdToken();
-        const res = await loginWithGoogleToken(idToken, role);
+        const idToken = await cred.user.getIdToken(true);
+        const res = await loginWithGoogleToken(idToken, effectiveRole);
         candidate = res.candidate;
       } catch (backendErr) {
         if (
@@ -304,20 +305,22 @@ export function RegisterPage({
               backendErr.status === 405
             : true)
         ) {
-          const conflict = await checkCrossRoleConflictInSharedPortal({
-            email: googleEmail,
-            targetRole: role,
-          });
-          if (conflict && !isAdminEmail(googleEmail)) {
-            setStoredToken(null);
-            await signOut(auth).catch(() => {});
-            setRoleConflictNotice({
-              message: conflict.message,
-              existingRole: conflict.existingRole,
+          if (!isAdminEmail(googleEmail)) {
+            const conflict = await checkCrossRoleConflictInSharedPortal({
+              email: googleEmail,
+              targetRole: effectiveRole,
             });
-            return;
+            if (conflict) {
+              setStoredToken(null);
+              await signOut(auth).catch(() => {});
+              setRoleConflictNotice({
+                message: conflict.message,
+                existingRole: conflict.existingRole,
+              });
+              return;
+            }
           }
-          candidate = await resolveGoogleUserProfileFromFirestore(cred.user, role);
+          candidate = await resolveGoogleUserProfileFromFirestore(cred.user, effectiveRole);
           setStoredToken(null);
           setCachedCandidateProfile(candidate);
         } else {
@@ -331,6 +334,15 @@ export function RegisterPage({
         setStoredToken(null);
         await signOut(auth).catch(() => {});
         setSubmitError('Access Denied: Authorized Admin accounts only.');
+        return;
+      }
+      if (isAdminEmail(candidate.email) || candidate.role === 'admin') {
+        const adminCandidate: CandidateProfile = {
+          ...candidate,
+          role: 'admin',
+        };
+        setCachedCandidateProfile(adminCandidate);
+        await finalizeGoogleCandidate(adminCandidate);
         return;
       }
       if (role === 'employer' && candidate.role !== 'employer') {
@@ -385,10 +397,9 @@ export function RegisterPage({
       }
 
       if (
-        candidate.role !== 'admin' &&
-        (!hasValidPhone ||
-          (candidate.role === 'candidate' && !hasResume) ||
-          (candidate.role === 'employer' && !hasEmployerOrg))
+        !hasValidPhone ||
+        (candidate.role === 'candidate' && !hasResume) ||
+        (candidate.role === 'employer' && !hasEmployerOrg)
       ) {
         setGooglePhone(normalizeMobileInput(candidate.phone) || normalizeMobileInput(phone));
         setGoogleCity(candidate.city || city || '');
@@ -639,6 +650,10 @@ export function RegisterPage({
       setSubmitError('Please enter a valid Email ID. Both Mobile Number and Email ID are mandatory.');
       return;
     }
+    if (isAdminEmail(cleanEmail)) {
+      setSubmitError('This email is reserved strictly for Owner / Admin access (Vikas Jain). Please sign in via Admin Login.');
+      return;
+    }
     if (password.length < 6) {
       setSubmitError('Password must be at least 6 characters long.');
       return;
@@ -795,6 +810,10 @@ export function RegisterPage({
     const cleanPhone = normalizeMobileInput(phone);
 
     if (role === 'employer') {
+      if (isAdminEmail(cleanEmail)) {
+        setSubmitError('This email is reserved strictly for Owner / Admin access (Vikas Jain). Please sign in via Admin Login.');
+        return;
+      }
       if (!companyName.trim()) {
         setSubmitError('Company / Organization Name is required.');
         return;

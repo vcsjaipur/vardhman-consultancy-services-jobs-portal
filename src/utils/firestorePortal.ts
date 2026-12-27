@@ -812,7 +812,7 @@ export async function syncUserProfileToFirestore(profile: CandidateProfile): Pro
         ref,
         {
           ...baseData,
-          role: snap.data().role || profile.role,
+          role: isAdminEmail(profile.email) ? 'admin' : snap.data().role || profile.role,
           createdAt: snap.data().createdAt,
         },
         { merge: false }

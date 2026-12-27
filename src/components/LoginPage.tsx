@@ -223,16 +223,18 @@ export function LoginPage({
               backendErr.status === 405
             : true)
         ) {
-          const conflict = await checkCrossRoleConflictInSharedPortal({
-            email,
-            targetRole: effectiveRole,
-          });
-          if (conflict && !isAdminEmail(email)) {
-            setStoredToken(null);
-            await signOut(auth).catch(() => {});
-            setError(conflict.message);
-            setRoleConflictTarget(conflict.existingRole);
-            return;
+          if (!isAdminEmail(email)) {
+            const conflict = await checkCrossRoleConflictInSharedPortal({
+              email,
+              targetRole: effectiveRole,
+            });
+            if (conflict) {
+              setStoredToken(null);
+              await signOut(auth).catch(() => {});
+              setError(conflict.message);
+              setRoleConflictTarget(conflict.existingRole);
+              return;
+            }
           }
           signedInUser = await resolveGoogleUserProfileFromFirestore(
             cred.user,
@@ -243,6 +245,10 @@ export function LoginPage({
         } else {
           throw backendErr;
         }
+      }
+      if (signedInUser && isAdminEmail(signedInUser.email || email)) {
+        signedInUser = { ...signedInUser, role: 'admin' };
+        setCachedCandidateProfile(signedInUser);
       }
       if (!signedInUser || !validatePortalAccess(signedInUser)) {
         await signOut(auth).catch(() => {});
@@ -492,8 +498,11 @@ export function LoginPage({
     setIsBusy(true);
     try {
       const { candidate } = await loginCandidate(pwdIdentifier.trim(), password);
-      if (validatePortalAccess(candidate)) {
-        onSuccess(candidate);
+      const effectiveCandidate: CandidateProfile = isAdminEmail(candidate.email)
+        ? { ...candidate, role: 'admin' }
+        : candidate;
+      if (effectiveCandidate.role === 'admin' || validatePortalAccess(effectiveCandidate)) {
+        onSuccess(effectiveCandidate);
       }
     } catch (err) {
       setError(
@@ -522,8 +531,11 @@ export function LoginPage({
     setIsBusy(true);
     try {
       const { candidate } = await loginCandidateWithPin(pinIdentifier.trim(), pin.trim());
-      if (validatePortalAccess(candidate)) {
-        onSuccess(candidate);
+      const effectiveCandidate: CandidateProfile = isAdminEmail(candidate.email)
+        ? { ...candidate, role: 'admin' }
+        : candidate;
+      if (effectiveCandidate.role === 'admin' || validatePortalAccess(effectiveCandidate)) {
+        onSuccess(effectiveCandidate);
       }
     } catch (err) {
       setError(toFriendlyPortalError(err, 'Invalid account or 4-digit PIN.'));
@@ -621,8 +633,11 @@ export function LoginPage({
     setIsBusy(true);
     try {
       const { candidate } = await loginCandidateWithOtp(otpTarget.trim(), otpCode.trim());
-      if (validatePortalAccess(candidate)) {
-        onSuccess(candidate);
+      const effectiveCandidate: CandidateProfile = isAdminEmail(candidate.email)
+        ? { ...candidate, role: 'admin' }
+        : candidate;
+      if (effectiveCandidate.role === 'admin' || validatePortalAccess(effectiveCandidate)) {
+        onSuccess(effectiveCandidate);
       }
     } catch (err) {
       setError(toFriendlyPortalError(err, 'Invalid OTP.'));

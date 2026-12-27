@@ -141,7 +141,10 @@ export async function ensureApiAuthToken(forceRefresh = false): Promise<string |
     return existingToken;
   }
 
-  const freshIdToken = await getFreshIdToken(forceRefresh);
+  let freshIdToken = await getFreshIdToken(forceRefresh);
+  if (!freshIdToken && forceRefresh) {
+    freshIdToken = await getFreshIdToken(false);
+  }
   if (freshIdToken) {
     try {
       const preferredRole: UserRole = isAdminEmail(auth.currentUser?.email)
@@ -165,7 +168,10 @@ export async function ensureApiAuthToken(forceRefresh = false): Promise<string |
           if (typeof data.token === 'string' && data.token) {
             setStoredToken(data.token);
             if (data.candidate) {
-              setCachedCandidateProfile(data.candidate);
+              const normalizedCandidate = isAdminEmail(data.candidate.email)
+                ? { ...data.candidate, role: 'admin' as const }
+                : data.candidate;
+              setCachedCandidateProfile(normalizedCandidate);
             }
             return data.token;
           }
@@ -196,7 +202,10 @@ export function getCachedCandidateProfile(): CandidateProfile | null {
 export function setCachedCandidateProfile(profile: CandidateProfile | null): void {
   try {
     if (profile) {
-      window.localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(profile));
+      const normalized = isAdminEmail(profile.email)
+        ? { ...profile, role: 'admin' as const }
+        : profile;
+      window.localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(normalized));
     } else {
       window.localStorage.removeItem(PROFILE_CACHE_KEY);
     }
@@ -586,8 +595,11 @@ export async function fetchCurrentCandidate(): Promise<CandidateProfile | null> 
   }
   try {
     const result = await apiRequest<{ candidate: CandidateProfile }>('/api/auth/me');
-    setCachedCandidateProfile(result.candidate);
-    return result.candidate;
+    const normalized = isAdminEmail(result.candidate.email)
+      ? { ...result.candidate, role: 'admin' as const }
+      : result.candidate;
+    setCachedCandidateProfile(normalized);
+    return normalized;
   } catch (err) {
     if (err instanceof ApiRequestError && err.status === 401) {
       setStoredToken(null);
@@ -848,6 +860,9 @@ export async function fetchAdminApplications(): Promise<JobApplication[]> {
 
 async function fetchResumeResponseWithFreshAuth(resumeId: string): Promise<Response> {
   const endpoint = resolveApiUrl(`/api/resumes/${encodeURIComponent(resumeId)}`);
+  if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
+    await (auth as { authStateReady: () => Promise<void> }).authStateReady().catch(() => {});
+  }
   // Always refresh Firebase ID token when signed in before fetching a resume PDF
   let token = auth.currentUser
     ? await ensureApiAuthToken(true)

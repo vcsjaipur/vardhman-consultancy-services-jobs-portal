@@ -40,13 +40,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    // Single Admin Email Allowlist for Shared/Remix DB
+    // Single Admin Email Allowlist — Owner / Admin (Vikas Jain) ONLY
     // Keep synced with src/constants/adminConfig.ts, server.ts, Primary firestore.rules, and storage.rules
     function adminEmails() {
-      return [
-        'cvforvcs@gmail.com',
-        'info@vardhmanconsultancy.com'
-      ];
+      return ['cvforvcs@gmail.com'];
     }
 
     function isBootstrappedAdmin() {

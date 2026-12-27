@@ -938,6 +938,18 @@ export default function App() {
           restoringGoogleRef.current = false;
         });
     }
+    if (
+      firebaseUser &&
+      firebaseUser.emailVerified &&
+      candidate &&
+      isAdminEmail(firebaseUser.email) &&
+      candidate.role !== 'admin'
+    ) {
+      const upgradedAdmin: CandidateProfile = { ...candidate, role: 'admin' };
+      setCachedCandidateProfile(upgradedAdmin);
+      setCandidate(upgradedAdmin);
+      void syncUserProfileToFirestore(upgradedAdmin).catch(() => {});
+    }
   }, [firebaseUser, candidate, loginPortalRole]);
 
   useEffect(() => {
@@ -1257,8 +1269,11 @@ export default function App() {
         window.history.replaceState(null, '', '/dashboard');
       }
     } else if (
-      candidate.role === 'admin' &&
-      (currentPage === 'login' || currentPage === 'register')
+      (candidate.role === 'admin' || isAdminEmail(candidate.email)) &&
+      (currentPage === 'login' ||
+        currentPage === 'register' ||
+        currentPage === 'dashboard' ||
+        currentPage === 'employer-dashboard')
     ) {
       setCurrentPage('admin-dashboard');
       setSelectedJobId(null);
@@ -1407,7 +1422,7 @@ export default function App() {
 
   const handleNavigateRoleDashboard = (profileOverride?: CandidateProfile | null) => {
     const activeUser = profileOverride ?? candidate;
-    if (activeUser?.role === 'admin') {
+    if (activeUser?.role === 'admin' || isAdminEmail(activeUser?.email)) {
       loadAdminJobsList();
       navigateToHashPage('admin-dashboard', '#admin-dashboard');
       return;
@@ -1682,7 +1697,14 @@ export default function App() {
     source: 'register' | 'login' | 'register-browse' = 'login',
     initialJob?: JobListing | null
   ) => {
-    setCandidate(loggedInUser);
+    const normalizedUser: CandidateProfile = isAdminEmail(loggedInUser.email)
+      ? { ...loggedInUser, role: 'admin' }
+      : loggedInUser;
+    if (normalizedUser.role === 'admin') {
+      setCachedCandidateProfile(normalizedUser);
+    }
+    setCandidate(normalizedUser);
+    loggedInUser = normalizedUser;
     await loadApplicationsForCandidate();
     await loadEmployerJobsList();
     if (initialJob) {

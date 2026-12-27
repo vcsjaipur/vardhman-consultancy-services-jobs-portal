@@ -849,7 +849,7 @@ function calculateProfileCompleteness(c: StoredCandidate): number {
 function toPublicCandidate(c: StoredCandidate) {
   return {
     id: c.id,
-    role: c.role || 'candidate',
+    role: isAdminEmail(c.email) ? 'admin' : c.role || 'candidate',
     name: c.name,
     email: c.email,
     phone: c.phone,
@@ -1302,7 +1302,9 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
         res.status(401).json({ error: 'Account not found. Please register or log in again.' });
         return;
       }
-      req.candidate = candidate;
+      req.candidate = isAdminEmail(candidate.email)
+        ? { ...candidate, role: 'admin' }
+        : candidate;
       next();
       return;
     }
@@ -1808,7 +1810,14 @@ async function startServer() {
       const jdFileNameRaw = String(body.jdFileName ?? '').trim();
       const jdBase64 = String(body.jdBase64 ?? '').trim();
 
-      const effectiveRole: UserRole = email === DESIGNATED_ADMIN_EMAIL ? 'admin' : role;
+      if (isAdminEmail(email) && role !== 'admin') {
+        res.status(403).json({
+          error: 'This email is reserved strictly for Owner / Admin access. Please sign in via Admin Login.',
+          code: 'OWNER_ACCOUNT_ONLY',
+        });
+        return;
+      }
+      const effectiveRole: UserRole = isAdminEmail(email) ? 'admin' : role;
       const city = cityInput || (effectiveRole === 'employer' && fullAddress ? fullAddress.split(',').slice(-2, -1)[0]?.trim() || 'India' : 'India');
       const experience = experienceInput || (effectiveRole === 'candidate' ? 'Fresher' : 'Not Applicable');
 
@@ -2242,8 +2251,18 @@ async function startServer() {
       return;
     }
 
-    const token = signToken(candidate.id);
-    res.json({ token, candidate: toPublicCandidate(candidate) });
+    const candidateIdx = db.candidates.findIndex((c) => c.id === candidate.id);
+    const effectiveCandidate =
+      isAdminEmail(candidate.email) && candidate.role !== 'admin'
+        ? { ...candidate, role: 'admin' as const }
+        : candidate;
+    if (effectiveCandidate !== candidate && candidateIdx !== -1) {
+      db.candidates[candidateIdx] = effectiveCandidate;
+      writeDb(db);
+    }
+
+    const token = signToken(effectiveCandidate.id);
+    res.json({ token, candidate: toPublicCandidate(effectiveCandidate) });
   });
 
   // 4-Digit PIN Login (Username / Email / Mobile + 4-Digit PIN)
@@ -2275,8 +2294,18 @@ async function startServer() {
       return;
     }
 
-    const token = signToken(candidate.id);
-    res.json({ token, candidate: toPublicCandidate(candidate) });
+    const candidateIdx = db.candidates.findIndex((c) => c.id === candidate.id);
+    const effectiveCandidate =
+      isAdminEmail(candidate.email) && candidate.role !== 'admin'
+        ? { ...candidate, role: 'admin' as const }
+        : candidate;
+    if (effectiveCandidate !== candidate && candidateIdx !== -1) {
+      db.candidates[candidateIdx] = effectiveCandidate;
+      writeDb(db);
+    }
+
+    const token = signToken(effectiveCandidate.id);
+    res.json({ token, candidate: toPublicCandidate(effectiveCandidate) });
   });
 
   // OTP Login (Email / Mobile + OTP)
@@ -2314,8 +2343,18 @@ async function startServer() {
     }
 
     otpStore.delete(storeKey);
-    const token = signToken(candidate.id);
-    res.json({ token, candidate: toPublicCandidate(candidate) });
+    const candidateIdx = db.candidates.findIndex((c) => c.id === candidate.id);
+    const effectiveCandidate =
+      isAdminEmail(candidate.email) && candidate.role !== 'admin'
+        ? { ...candidate, role: 'admin' as const }
+        : candidate;
+    if (effectiveCandidate !== candidate && candidateIdx !== -1) {
+      db.candidates[candidateIdx] = effectiveCandidate;
+      writeDb(db);
+    }
+
+    const token = signToken(effectiveCandidate.id);
+    res.json({ token, candidate: toPublicCandidate(effectiveCandidate) });
   });
 
   // Reset Password (+ Optional 4-Digit PIN) via Verified OTP
