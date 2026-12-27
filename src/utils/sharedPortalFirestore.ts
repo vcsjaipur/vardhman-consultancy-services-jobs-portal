@@ -14,10 +14,12 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { getDownloadURL, ref as storageRef } from 'firebase/storage';
 import {
   handleFirestoreError,
   OperationType,
   sharedDb,
+  storage,
 } from '../firebase';
 import {
   FirestoreSubscriptionError,
@@ -927,9 +929,19 @@ function mapSharedApplicationDocs(
       resumeBase64:
         typeof d.resumeBase64 === 'string' && d.resumeBase64
           ? d.resumeBase64
-          : typeof cand?.uploadedFileBase64 === 'string'
+          : typeof cand?.uploadedFileBase64 === 'string' && cand.uploadedFileBase64
             ? cand.uploadedFileBase64
             : undefined,
+      downloadUrl:
+        (typeof d.downloadURL === 'string' && d.downloadURL) ||
+        (typeof d.originalFileUrl === 'string' && d.originalFileUrl) ||
+        (typeof cand?.downloadURL === 'string' && cand.downloadURL) ||
+        (typeof cand?.originalFileUrl === 'string' && cand.originalFileUrl) ||
+        undefined,
+      storagePath:
+        (typeof d.storagePath === 'string' && d.storagePath) ||
+        (typeof cand?.storagePath === 'string' && cand.storagePath) ||
+        undefined,
       termsAccepted: true,
       appliedAt: formatFirestoreDate(d.createdAt),
       status: 'Submitted',
@@ -940,6 +952,104 @@ function mapSharedApplicationDocs(
   return mapped.sort(
     (a, b) => Date.parse(b.appliedAt || '') - Date.parse(a.appliedAt || '')
   );
+}
+
+export async function fetchSharedResumeAsset(app: {
+  id: string;
+  candidateId?: string;
+  downloadUrl?: string;
+  storagePath?: string;
+}): Promise<{ base64?: string; downloadUrl?: string; storagePath?: string } | null> {
+  const cleanAppId = String(app.id || '').trim();
+  const cleanCandId = String(app.candidateId || '').trim();
+
+  let base64 = '';
+  let downloadUrl = String(app.downloadUrl || '').trim();
+  let storagePath = String(app.storagePath || '').trim();
+
+  const extractFromDoc = (d: DocumentData | undefined) => {
+    if (!d) return;
+    if (!base64) {
+      if (typeof d.resumeBase64 === 'string' && d.resumeBase64.trim()) {
+        base64 = d.resumeBase64.trim();
+      } else if (typeof d.uploadedFileBase64 === 'string' && d.uploadedFileBase64.trim()) {
+        base64 = d.uploadedFileBase64.trim();
+      }
+    }
+    if (!downloadUrl) {
+      if (typeof d.downloadURL === 'string' && d.downloadURL.trim()) {
+        downloadUrl = d.downloadURL.trim();
+      } else if (typeof d.originalFileUrl === 'string' && d.originalFileUrl.trim()) {
+        downloadUrl = d.originalFileUrl.trim();
+      }
+    }
+    if (!storagePath && typeof d.storagePath === 'string' && d.storagePath.trim()) {
+      storagePath = d.storagePath.trim();
+    }
+  };
+
+  let lastAccessError: unknown = null;
+  let lastStorageError: unknown = null;
+
+  if (cleanAppId && !cleanAppId.startsWith('cand_') && !cleanAppId.startsWith('reg_')) {
+    try {
+      const appSnap = await getDoc(doc(sharedDb, 'applications', cleanAppId));
+      if (appSnap.exists()) {
+        const d = appSnap.data();
+        extractFromDoc(d);
+        if (!cleanCandId && typeof d.candidateId === 'string' && d.candidateId.trim()) {
+          const linkedSnap = await getDoc(doc(sharedDb, 'candidates', d.candidateId.trim()));
+          if (linkedSnap.exists()) {
+            extractFromDoc(linkedSnap.data());
+          }
+        }
+      }
+    } catch (err) {
+      lastAccessError = err;
+    }
+  }
+
+  if (!base64 && !downloadUrl && cleanCandId) {
+    try {
+      const candSnap = await getDoc(doc(sharedDb, 'candidates', cleanCandId));
+      if (candSnap.exists()) {
+        extractFromDoc(candSnap.data());
+      }
+    } catch (err) {
+      if (!lastAccessError) lastAccessError = err;
+    }
+  }
+
+  if (!base64 && !downloadUrl && storagePath && storage) {
+    try {
+      downloadUrl = await getDownloadURL(storageRef(storage, storagePath));
+    } catch (err) {
+      lastStorageError = err;
+    }
+  }
+
+  if (!base64 && !downloadUrl && !storagePath) {
+    if (lastAccessError) {
+      throw lastAccessError;
+    }
+    return null;
+  }
+  if (!base64 && !downloadUrl && storagePath && lastStorageError) {
+    const storageCode =
+      typeof (lastStorageError as { code?: unknown })?.code === 'string'
+        ? (lastStorageError as { code: string }).code
+        : '';
+    if (storageCode.includes('unauthorized') || storageCode.includes('unauthenticated')) {
+      throw new Error(
+        `Firebase Storage permission denied for "${storagePath}". Please publish Storage Rules and sign in as cvforvcs@gmail.com.`
+      );
+    }
+  }
+  return {
+    base64: base64 || undefined,
+    downloadUrl: downloadUrl || undefined,
+    storagePath: storagePath || undefined,
+  };
 }
 
 export async function fetchSharedResumeGodamEntries(
@@ -1211,6 +1321,14 @@ function mapSharedCandidateDocsToApplications(
         resumeBase64:
           typeof d.uploadedFileBase64 === 'string' && d.uploadedFileBase64
             ? d.uploadedFileBase64
+            : undefined,
+        downloadUrl:
+          (typeof d.downloadURL === 'string' && d.downloadURL) ||
+          (typeof d.originalFileUrl === 'string' && d.originalFileUrl) ||
+          undefined,
+        storagePath:
+          typeof d.storagePath === 'string' && d.storagePath
+            ? d.storagePath
             : undefined,
         termsAccepted: hasTermsInText,
         appliedAt: formatFirestoreDate(d.createdAt || d.updatedAt),

@@ -869,7 +869,14 @@ async function fetchResumeResponseWithFreshAuth(resumeId: string): Promise<Respo
     : await ensureApiAuthToken(false);
 
   if (!token) {
-    throw new Error('Please log in as Admin to view this resume.');
+    if (auth.currentUser) {
+      throw new Error(
+        `Could not refresh Google Admin token for ${auth.currentUser.email || 'Admin'}. Please Logout and sign back in with cvforvcs@gmail.com.`
+      );
+    }
+    throw new Error(
+      'Admin Google session is not active in this browser tab. Please Logout and sign in again with cvforvcs@gmail.com.'
+    );
   }
 
   let response = await fetch(endpoint, {

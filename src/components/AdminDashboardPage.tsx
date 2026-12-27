@@ -71,6 +71,7 @@ import {
 } from '../utils/jobHelpers';
 import { downloadOfflineDataJson } from '../utils/offlineSyncManager';
 import {
+  fetchSharedResumeAsset,
   SharedClientQueryRecord,
   SharedCompanyRequirementRecord,
 } from '../utils/sharedPortalFirestore';
@@ -197,6 +198,7 @@ export function AdminDashboardPage({
     applicantName: string;
     fileName: string;
     blobUrl: string;
+    isBlob: boolean;
   } | null>(null);
   const [inspectedJobseeker, setInspectedJobseeker] = useState<{
     app: JobApplication;
@@ -330,7 +332,7 @@ export function AdminDashboardPage({
 
   useEffect(() => {
     return () => {
-      if (cvPreview?.blobUrl) {
+      if (cvPreview?.blobUrl && cvPreview.isBlob) {
         URL.revokeObjectURL(cvPreview.blobUrl);
       }
     };
@@ -769,25 +771,77 @@ export function AdminDashboardPage({
     safePage * JOBS_PER_PAGE
   );
 
-  const resolveApplicationPdfBlobUrl = async (app: JobApplication): Promise<string> => {
+  const isSafeResumeUrl = (value: string | undefined): value is string => {
+    if (!value) return false;
+    const trimmed = value.trim();
+    return (
+      trimmed.startsWith('https://') ||
+      trimmed.startsWith('http://') ||
+      trimmed.startsWith('blob:')
+    );
+  };
+
+  const isSharedPortalRecord = (app: JobApplication): boolean =>
+    app.source === 'shared-portal' ||
+    app.id.startsWith('app_') ||
+    app.id.startsWith('cand_');
+
+  const resolveApplicationPdfAsset = async (
+    app: JobApplication
+  ): Promise<{ url: string; isBlob: boolean }> => {
     if (app.resumeBase64) {
       const fromBase64 = base64ToPdfBlobUrl(app.resumeBase64);
-      if (fromBase64) return fromBase64;
+      if (fromBase64) return { url: fromBase64, isBlob: true };
+    }
+    if (isSafeResumeUrl(app.downloadUrl)) {
+      return { url: app.downloadUrl.trim(), isBlob: false };
     }
     const cleanEmail = String(app.applicantEmail || '').trim().toLowerCase();
     const siblingWithResume = applications.find(
       (other) =>
         other.id !== app.id &&
-        Boolean(other.resumeBase64) &&
+        (Boolean(other.resumeBase64) || isSafeResumeUrl(other.downloadUrl)) &&
         ((app.candidateId && other.candidateId === app.candidateId) ||
-          (cleanEmail && String(other.applicantEmail || '').trim().toLowerCase() === cleanEmail))
+          (cleanEmail &&
+            String(other.applicantEmail || '').trim().toLowerCase() === cleanEmail))
     );
     if (siblingWithResume?.resumeBase64) {
       const fromSibling = base64ToPdfBlobUrl(siblingWithResume.resumeBase64);
-      if (fromSibling) return fromSibling;
+      if (fromSibling) return { url: fromSibling, isBlob: true };
     }
+    if (isSafeResumeUrl(siblingWithResume?.downloadUrl)) {
+      return { url: siblingWithResume.downloadUrl.trim(), isBlob: false };
+    }
+
+    const isShared = isSharedPortalRecord(app);
+    if (isShared) {
+      const sharedAsset = await fetchSharedResumeAsset(app);
+      if (sharedAsset?.base64) {
+        const fromShared = base64ToPdfBlobUrl(sharedAsset.base64);
+        if (fromShared) return { url: fromShared, isBlob: true };
+      }
+      if (isSafeResumeUrl(sharedAsset?.downloadUrl)) {
+        return { url: sharedAsset.downloadUrl.trim(), isBlob: false };
+      }
+      if (sharedAsset?.storagePath) {
+        throw new Error(
+          `Resume file (${sharedAsset.storagePath}) is referenced in Firebase Storage, but could not be loaded. Check Storage Rules and ensure you are signed in with cvforvcs@gmail.com.`
+        );
+      }
+    }
+
     if (app.resumeId && !app.id.startsWith('reg_')) {
-      return fetchResumeBlobUrl(app.resumeId);
+      try {
+        const apiBlobUrl = await fetchResumeBlobUrl(app.resumeId);
+        return { url: apiBlobUrl, isBlob: true };
+      } catch (apiErr) {
+        if (isShared) {
+          throw new Error(
+            `No PDF resume file is attached to this Shared Portal record (${app.id}).`
+          );
+        }
+        throw apiErr;
+      }
     }
     throw new Error('PDF CV is not uploaded on this candidate record yet.');
   };
@@ -796,22 +850,24 @@ export function AdminDashboardPage({
     setActionError('');
     setBusyCvAppId(app.id);
     try {
-      const blobUrl = await resolveApplicationPdfBlobUrl(app);
+      const asset = await resolveApplicationPdfAsset(app);
       setCvPreview((prev) => {
-        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+        if (prev?.blobUrl && prev.isBlob) URL.revokeObjectURL(prev.blobUrl);
         return {
           applicantName: app.applicantName || 'Candidate',
           fileName: app.resumeFileName || 'resume.pdf',
-          blobUrl,
+          blobUrl: asset.url,
+          isBlob: asset.isBlob,
         };
       });
     } catch (err) {
+      const isShared = isSharedPortalRecord(app);
       const diagnostic = reportDiagnosticError({
         feedKey: 'admin-cv-preview',
         sourceLabel: `CV Preview (${app.applicantName || app.id})`,
-        database: 'api',
+        database: isShared ? 'shared' : 'api',
         operationType: 'get',
-        path: `resumes/${app.resumeId || app.id}`,
+        path: `${isShared ? 'applications' : 'resumes'}/${app.resumeId || app.id}`,
         error: err,
       });
       setActionError(diagnostic.friendlyMessage);
@@ -824,22 +880,50 @@ export function AdminDashboardPage({
     setActionError('');
     setBusyCvAppId(app.id);
     try {
-      const blobUrl = await resolveApplicationPdfBlobUrl(app);
-      const anchor = document.createElement('a');
-      anchor.href = blobUrl;
-      anchor.download =
+      const asset = await resolveApplicationPdfAsset(app);
+      const fileName =
         app.resumeFileName || `${app.applicantName || 'candidate'}_resume.pdf`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+
+      if (asset.isBlob) {
+        const anchor = document.createElement('a');
+        anchor.href = asset.url;
+        anchor.download = fileName;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(asset.url), 1500);
+      } else {
+        try {
+          const response = await fetch(asset.url);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const blob = await response.blob();
+          const tempBlobUrl = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = tempBlobUrl;
+          anchor.download = fileName;
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          window.setTimeout(() => URL.revokeObjectURL(tempBlobUrl), 1500);
+        } catch {
+          const anchor = document.createElement('a');
+          anchor.href = asset.url;
+          anchor.download = fileName;
+          anchor.target = '_blank';
+          anchor.rel = 'noopener noreferrer';
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+        }
+      }
     } catch (err) {
+      const isShared = isSharedPortalRecord(app);
       const diagnostic = reportDiagnosticError({
         feedKey: 'admin-cv-download',
         sourceLabel: `CV Download (${app.applicantName || app.id})`,
-        database: 'api',
+        database: isShared ? 'shared' : 'api',
         operationType: 'get',
-        path: `resumes/${app.resumeId || app.id}`,
+        path: `${isShared ? 'applications' : 'resumes'}/${app.resumeId || app.id}`,
         error: err,
       });
       setActionError(diagnostic.friendlyMessage);
@@ -850,7 +934,7 @@ export function AdminDashboardPage({
 
   const closeCvPreview = () => {
     setCvPreview((prev) => {
-      if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+      if (prev?.blobUrl && prev.isBlob) URL.revokeObjectURL(prev.blobUrl);
       return null;
     });
   };
@@ -1758,7 +1842,12 @@ export function AdminDashboardPage({
                   }
 
                   const { app, linkedUser, audit, isToday } = entry;
-                  const hasPdf = Boolean(app.resumeBase64 || (app.resumeId && !app.id.startsWith('reg_')));
+                  const hasPdf = Boolean(
+                    app.resumeBase64 ||
+                      app.downloadUrl ||
+                      app.storagePath ||
+                      (app.resumeId && !app.id.startsWith('reg_'))
+                  );
                   const isBusyCv = busyCvAppId === app.id;
                   const qualExp =
                     app.qualificationExperience ||
@@ -2339,6 +2428,8 @@ export function AdminDashboardPage({
                 <a
                   href={cvPreview.blobUrl}
                   download={cvPreview.fileName}
+                  target={cvPreview.isBlob ? undefined : '_blank'}
+                  rel={cvPreview.isBlob ? undefined : 'noopener noreferrer'}
                   className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#0A8E43] hover:bg-[#087537] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />

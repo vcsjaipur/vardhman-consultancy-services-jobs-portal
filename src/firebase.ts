@@ -17,6 +17,7 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
 } from 'firebase/firestore';
+import { FirebaseStorage, getStorage } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
 function createPersistentFirestore(firebaseApp: FirebaseApp, databaseId: string): Firestore {
@@ -71,6 +72,14 @@ export const sharedDb = createPersistentFirestore(
   app,
   sharedFirebaseConfig.firestoreDatabaseId
 );
+
+export const storage: FirebaseStorage | null = (() => {
+  try {
+    return getStorage(app, `gs://${sharedFirebaseConfig.storageBucket}`);
+  } catch {
+    return null;
+  }
+})();
 
 export enum OperationType {
   CREATE = 'create',

@@ -412,6 +412,8 @@ export interface JobApplication {
   resumeId: string;
   resumeFileName: string;
   resumeBase64?: string;
+  downloadUrl?: string;
+  storagePath?: string;
   termsAccepted?: boolean;
   appliedAt: string;
   status: 'Submitted';
