@@ -680,7 +680,9 @@ export default function App() {
       }
       const [serverApps, sharedApps, sharedCandidates, sharedReqs] = await Promise.all([
         fetchAdminApplications().catch((err) => {
-          if (hasVerifiedFirebaseUser) {
+          const isStaticHostFallback =
+            err instanceof ApiRequestError && err.code === 'BACKEND_UNAVAILABLE';
+          if (hasVerifiedFirebaseUser && !isStaticHostFallback) {
             reportAdminError(
               buildFirestoreSubscriptionError({
                 feedKey: 'admin-api-applications',
