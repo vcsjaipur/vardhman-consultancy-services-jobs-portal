@@ -673,9 +673,14 @@ export default function App() {
   const loadAdminJobsList = async () => {
     setIsLoadingAdminApplications(true);
     try {
+      await auth.authStateReady().catch(() => {});
+      const hasVerifiedFirebaseUser = Boolean(auth.currentUser?.emailVerified);
+      if (hasVerifiedFirebaseUser && auth.currentUser) {
+        await auth.currentUser.getIdToken(false).catch(() => null);
+      }
       const [serverApps, sharedApps, sharedCandidates, sharedReqs] = await Promise.all([
         fetchAdminApplications().catch((err) => {
-          if (auth.currentUser?.emailVerified) {
+          if (hasVerifiedFirebaseUser) {
             reportAdminError(
               buildFirestoreSubscriptionError({
                 feedKey: 'admin-api-applications',
@@ -689,9 +694,15 @@ export default function App() {
           }
           return [];
         }),
-        fetchSharedResumeGodamEntries(reportAdminError).catch(() => []),
-        fetchSharedCandidatesAsApplications(reportAdminError).catch(() => []),
-        fetchSharedCompanyRequirements(reportAdminError).catch(() => []),
+        hasVerifiedFirebaseUser
+          ? fetchSharedResumeGodamEntries(reportAdminError).catch(() => [])
+          : Promise.resolve([]),
+        hasVerifiedFirebaseUser
+          ? fetchSharedCandidatesAsApplications(reportAdminError).catch(() => [])
+          : Promise.resolve([]),
+        hasVerifiedFirebaseUser
+          ? fetchSharedCompanyRequirements(reportAdminError).catch(() => [])
+          : Promise.resolve([]),
       ]);
       if (serverApps.length > 0 || sharedApps.length > 0 || sharedCandidates.length > 0) {
         setAdminApplications((prev) => {

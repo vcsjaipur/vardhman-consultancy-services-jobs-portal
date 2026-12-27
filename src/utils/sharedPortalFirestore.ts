@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { getDownloadURL, ref as storageRef } from 'firebase/storage';
 import {
+  auth,
   handleFirestoreError,
   OperationType,
   sharedDb,
@@ -122,13 +123,29 @@ function reportSharedSubscriptionError(
   onError?: (err: FirestoreSubscriptionError) => void
 ): FirestoreSubscriptionError {
   logSharedFirestoreFailure(error, operationType, path);
+  const rawMessage = error instanceof Error ? error.message : String(error ?? 'Unknown error');
+  const directCode =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '').trim()
+      : '';
+  const activeEmail = auth.currentUser?.email || '';
+  const enrichedError = JSON.stringify({
+    error: directCode ? `${directCode}: ${rawMessage}` : rawMessage,
+    path,
+    operationType,
+    authInfo: {
+      email: activeEmail
+        ? `${activeEmail}, verified=${Boolean(auth.currentUser?.emailVerified)}`
+        : 'not signed in to Google',
+    },
+  });
   const built = buildFirestoreSubscriptionError({
     feedKey,
     sourceLabel,
     database: 'shared',
     operationType,
     path,
-    error,
+    error: enrichedError,
   });
   onError?.(built);
   return built;
