@@ -774,6 +774,18 @@ export function AdminDashboardPage({
       const fromBase64 = base64ToPdfBlobUrl(app.resumeBase64);
       if (fromBase64) return fromBase64;
     }
+    const cleanEmail = String(app.applicantEmail || '').trim().toLowerCase();
+    const siblingWithResume = applications.find(
+      (other) =>
+        other.id !== app.id &&
+        Boolean(other.resumeBase64) &&
+        ((app.candidateId && other.candidateId === app.candidateId) ||
+          (cleanEmail && String(other.applicantEmail || '').trim().toLowerCase() === cleanEmail))
+    );
+    if (siblingWithResume?.resumeBase64) {
+      const fromSibling = base64ToPdfBlobUrl(siblingWithResume.resumeBase64);
+      if (fromSibling) return fromSibling;
+    }
     if (app.resumeId && !app.id.startsWith('reg_')) {
       return fetchResumeBlobUrl(app.resumeId);
     }

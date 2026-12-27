@@ -3,6 +3,7 @@ import {
   FirestoreErrorDatabase,
   FirestoreSubscriptionError,
 } from '../types/portal';
+import { PRIMARY_ADMIN_EMAIL } from '../constants/adminConfig';
 
 export interface MonitoredAdminFeed {
   feedKey: string;
@@ -209,7 +210,7 @@ export function buildFirestoreSubscriptionError(params: {
     lowerMsg.includes('authentication required') ||
     lowerMsg.includes('admin verification required')
   ) {
-    friendlyMessage = `Something went wrong while authenticating ${params.sourceLabel} (${effectivePath} on ${dbTag}): Admin authentication expired or email is unverified. Please sign out and sign back in with cvforvcs@gmail.com.`;
+    friendlyMessage = `Something went wrong while authenticating ${params.sourceLabel} (${effectivePath} on ${dbTag}): Admin authentication expired or email is unverified. Please sign out and sign back in with ${PRIMARY_ADMIN_EMAIL}.`;
   } else if (
     lowerCode.includes('failed-precondition') ||
     lowerMsg.includes('requires an index')

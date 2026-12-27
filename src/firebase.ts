@@ -1,4 +1,4 @@
-import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
+import { FirebaseApp, initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -65,13 +65,10 @@ export const sharedFirebaseConfig = {
   messagingSenderId: '79800413779',
 };
 
-const SHARED_APP_NAME = 'vcs-shared-portal';
-const sharedApp =
-  getApps().find((existing) => existing.name === SHARED_APP_NAME) ??
-  initializeApp(sharedFirebaseConfig, SHARED_APP_NAME);
-
+// Both Primary DB and Shared DB belong to the same Firebase project (gen-lang-client-0995205990).
+// Bind sharedDb to the same authenticated `app` instance so request.auth carries the signed-in Admin Google token.
 export const sharedDb = createPersistentFirestore(
-  sharedApp,
+  app,
   sharedFirebaseConfig.firestoreDatabaseId
 );
 
@@ -145,6 +142,16 @@ export async function ensureVerifiedGoogleUser(): Promise<User> {
   }
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
+}
+
+export async function getFreshIdToken(forceRefresh = false): Promise<string | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    return await user.getIdToken(forceRefresh);
+  } catch {
+    return null;
+  }
 }
 
 const EMAIL_LINK_PENDING_KEY = 'vcs_email_link_pending_v1';

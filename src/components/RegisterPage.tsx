@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
+import { isAdminEmail } from '../constants/adminConfig';
 import { CandidateProfile, JobListing, UserRole } from '../types/portal';
 import {
   ApiRequestError,
@@ -307,7 +308,7 @@ export function RegisterPage({
             email: googleEmail,
             targetRole: role,
           });
-          if (conflict && googleEmail !== 'cvforvcs@gmail.com') {
+          if (conflict && !isAdminEmail(googleEmail)) {
             setStoredToken(null);
             await signOut(auth).catch(() => {});
             setRoleConflictNotice({
@@ -317,7 +318,7 @@ export function RegisterPage({
             return;
           }
           candidate = await resolveGoogleUserProfileFromFirestore(cred.user, role);
-          setStoredToken(`static_google_${candidate.id}`);
+          setStoredToken(null);
           setCachedCandidateProfile(candidate);
         } else {
           throw backendErr;

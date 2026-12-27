@@ -52,7 +52,19 @@ const DB_PATH = path.join(DATA_DIR, 'portal-db.json');
 const SECRET_PATH = path.join(DATA_DIR, '.session-secret');
 const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
-const DESIGNATED_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'cvforvcs@gmail.com').trim().toLowerCase();
+const ADMIN_EMAILS: readonly string[] = Array.from(
+  new Set(
+    String(process.env.ADMIN_EMAILS || process.env.ADMIN_EMAIL || 'cvforvcs@gmail.com')
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean)
+  )
+);
+const DESIGNATED_ADMIN_EMAIL = ADMIN_EMAILS[0] || 'cvforvcs@gmail.com';
+function isAdminEmail(email: string | null | undefined): boolean {
+  const normalized = String(email || '').trim().toLowerCase();
+  return Boolean(normalized && ADMIN_EMAILS.includes(normalized));
+}
 const VCS_OFFICIAL_EMAIL = 'info@vardhmanconsultancy.com';
 const ADMIN_NOTIFICATION_CC = VCS_OFFICIAL_EMAIL;
 const GMAIL_SMTP_SENDER = DESIGNATED_ADMIN_EMAIL;
@@ -1220,33 +1232,125 @@ function calculateServerApplicationCompleteness(params: {
   return Math.round((checks.filter(Boolean).length / checks.length) * 100);
 }
 
-function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const authHeader = req.headers.authorization;
-  const bearer =
-    authHeader && authHeader.startsWith('Bearer ')
-      ? authHeader.slice('Bearer '.length).trim()
-      : null;
+async function verifyFirebaseIdToken(idToken: string): Promise<{
+  localId: string;
+  email: string;
+  emailVerified: boolean;
+  displayName?: string;
+  photoUrl?: string;
+} | null> {
+  try {
+    const configPath = path.join(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(configPath)) return null;
+    const configRaw = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { apiKey?: string };
+    const apiKey = String(configRaw.apiKey ?? '').trim();
+    if (!apiKey) return null;
 
-  if (!bearer) {
-    res.status(401).json({ error: 'Authentication required. Please register or log in first.' });
-    return;
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!lookupRes.ok) return null;
+    const lookupJson = (await lookupRes.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        displayName?: string;
+        photoUrl?: string;
+      }>;
+    };
+    const googleUser = lookupJson.users?.[0];
+    const email = normalizeEmail(googleUser?.email);
+    if (!googleUser?.localId || !googleUser.emailVerified || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return null;
+    }
+    return {
+      localId: googleUser.localId,
+      email,
+      emailVerified: true,
+      displayName: googleUser.displayName,
+      photoUrl: googleUser.photoUrl,
+    };
+  } catch {
+    return null;
   }
+}
 
-  const candidateId = verifyToken(bearer);
-  if (!candidateId) {
-    res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
-    return;
-  }
+async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization;
+    const bearer =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : null;
 
-  const db = readDb();
-  const candidate = db.candidates.find((c) => c.id === candidateId);
-  if (!candidate) {
+    if (!bearer) {
+      res.status(401).json({ error: 'Authentication required. Please register or log in first.' });
+      return;
+    }
+
+    const db = readDb();
+    const candidateId = verifyToken(bearer);
+    if (candidateId) {
+      const candidate = db.candidates.find((c) => c.id === candidateId);
+      if (!candidate) {
+        res.status(401).json({ error: 'Account not found. Please register or log in again.' });
+        return;
+      }
+      req.candidate = candidate;
+      next();
+      return;
+    }
+
+    // Fallback: verify Firebase Auth ID token directly (keeps Portal API & CV downloads in sync with Google Sign-In)
+    const verifiedGoogle = await verifyFirebaseIdToken(bearer);
+    if (!verifiedGoogle) {
+      res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
+      return;
+    }
+
+    const existingUser = db.candidates.find(
+      (c) => normalizeEmail(c.email) === verifiedGoogle.email
+    );
+    if (existingUser) {
+      req.candidate = isAdminEmail(verifiedGoogle.email)
+        ? { ...existingUser, role: 'admin' }
+        : existingUser;
+      next();
+      return;
+    }
+
+    if (isAdminEmail(verifiedGoogle.email)) {
+      const now = new Date().toISOString();
+      req.candidate = {
+        id: verifiedGoogle.localId,
+        role: 'admin',
+        name: verifiedGoogle.displayName || 'Vardhman Consultancy Owner',
+        email: verifiedGoogle.email,
+        phone: '',
+        city: 'Jaipur',
+        experience: 'Owner / Admin',
+        photoUrl: verifiedGoogle.photoUrl || null,
+        passwordSalt: '',
+        passwordHash: '',
+        resumeId: null,
+        resumeFileName: null,
+        resumeUpdatedAt: null,
+        createdAt: now,
+      };
+      next();
+      return;
+    }
+
     res.status(401).json({ error: 'Account not found. Please register or log in again.' });
-    return;
+  } catch {
+    res.status(401).json({ error: 'Authentication verification failed. Please log in again.' });
   }
-
-  req.candidate = candidate;
-  next();
 }
 
 function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -1255,7 +1359,7 @@ function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFuncti
     return;
   }
   const role = req.candidate.role || 'candidate';
-  if (role !== 'admin') {
+  if (role !== 'admin' && !isAdminEmail(req.candidate.email)) {
     res.status(403).json({ error: 'Admin privileges are required to access this resource.' });
     return;
   }
@@ -2333,7 +2437,7 @@ async function startServer() {
 
       const db = readDb();
       let idx = db.candidates.findIndex((c) => normalizeEmail(c.email) === email);
-      const isDesignatedAdmin = email === DESIGNATED_ADMIN_EMAIL;
+      const isDesignatedAdmin = isAdminEmail(email);
 
       if (idx === -1) {
         const assignedRole: UserRole = isDesignatedAdmin ? 'admin' : preferredRole;
@@ -2742,13 +2846,14 @@ async function startServer() {
       return;
     }
     const resumeId = String(req.params.resumeId || '').trim();
-    if (!/^[a-zA-Z0-9_]+$/.test(resumeId)) {
+    if (!/^[a-zA-Z0-9_\-]+$/.test(resumeId)) {
       res.status(400).json({ error: 'Invalid resume identifier.' });
       return;
     }
 
     const db = readDb();
-    const isAdminUser = (req.candidate.role || 'candidate') === 'admin';
+    const isAdminUser =
+      (req.candidate.role || 'candidate') === 'admin' || isAdminEmail(req.candidate.email);
     const ownsProfileResume = req.candidate.resumeId === resumeId;
     const ownsAppResume = db.applications.some(
       (a) => a.candidateId === req.candidate!.id && a.resumeId === resumeId
@@ -2783,10 +2888,14 @@ async function startServer() {
       { ext: 'doc', mime: 'application/msword' },
     ];
 
+    const resolvedResumesBase = path.resolve(RESUMES_DIR) + path.sep;
     let foundPath: string | null = null;
     let foundMime = 'application/pdf';
     for (const candidateExt of possibleExts) {
-      const candidatePath = path.join(RESUMES_DIR, `${resumeId}.${candidateExt.ext}`);
+      const candidatePath = path.resolve(RESUMES_DIR, `${resumeId}.${candidateExt.ext}`);
+      if (!candidatePath.startsWith(resolvedResumesBase)) {
+        continue;
+      }
       if (fs.existsSync(candidatePath)) {
         foundPath = candidatePath;
         foundMime = candidateExt.mime;

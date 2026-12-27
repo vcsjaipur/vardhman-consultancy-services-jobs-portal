@@ -1,0 +1,146 @@
+rules_version = '2';
+
+// Shared Portal Firestore Database Rules
+// Target Database ID: ai-studio-remixremixvardhm-67eea69c-5947-4aa9-960a-36c84f86e3c5
+// Project ID: gen-lang-client-0995205990
+// Paste these rules in Firebase Console -> Firestore Database -> select the Shared DB -> Rules tab -> Publish.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Single Admin Email Allowlist — keep in sync with Primary firestore.rules, storage.rules, server.ts, and src/constants/adminConfig.ts
+    function adminEmails() {
+      return ['cvforvcs@gmail.com'];
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email in adminEmails() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Optional admins registry collection
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && ((isSignedIn() && request.auth.uid == adminId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // Startup connectivity check doc
+    match /test/connection {
+      allow get: if isAdmin();
+      allow list, write: if false;
+    }
+
+    // Active public jobs synced from Shared Portal (non-PII listings only)
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId) && (
+        resource.data.status == 'active' ||
+        resource.data.status == 'Active' ||
+        resource.data.status == 'Approved' ||
+        isAdmin()
+      );
+      allow list: if resource.data.status == 'active' ||
+        resource.data.status == 'Active' ||
+        resource.data.status == 'Approved' ||
+        isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(jobId);
+    }
+
+    // 1. Shared Client Inquiries (PII — Admin read/list/manage only)
+    match /client_queries/{queryId} {
+      allow get: if isValidId(queryId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(queryId) &&
+        request.resource.data.keys().hasAll(['id', 'name', 'phone', 'message', 'status', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['id', 'name', 'phone', 'message', 'status', 'createdAt']) &&
+        request.resource.data.id == queryId &&
+        request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 140 &&
+        request.resource.data.phone is string && request.resource.data.phone.size() >= 1 && request.resource.data.phone.size() <= 30 &&
+        request.resource.data.message is string && request.resource.data.message.size() >= 1 && request.resource.data.message.size() <= 5000 &&
+        request.resource.data.status == 'new' &&
+        request.resource.data.createdAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(queryId);
+    }
+
+    // 2. Shared Portal Applications (PII + Resume — Admin read/list/manage only)
+    match /applications/{applicationId} {
+      allow get: if isValidId(applicationId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(applicationId) &&
+        request.resource.data.keys().hasAll(['id', 'candidateId', 'name', 'phone', 'city', 'postApplied', 'jobId', 'resumeFileName', 'resumeFileType', 'status', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['id', 'candidateId', 'name', 'phone', 'city', 'postApplied', 'jobId', 'resumeFileName', 'resumeFileType', 'resumeBase64', 'applicantPhotoBase64', 'applicationCompleteness', 'status', 'createdAt']) &&
+        request.resource.data.id == applicationId &&
+        isValidId(request.resource.data.candidateId) &&
+        request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 140 &&
+        request.resource.data.phone is string && request.resource.data.phone.size() >= 1 && request.resource.data.phone.size() <= 30 &&
+        request.resource.data.city is string && request.resource.data.city.size() >= 1 && request.resource.data.city.size() <= 140 &&
+        request.resource.data.postApplied is string && request.resource.data.postApplied.size() >= 1 && request.resource.data.postApplied.size() <= 180 &&
+        request.resource.data.jobId is string && request.resource.data.jobId.size() >= 1 && request.resource.data.jobId.size() <= 140 &&
+        request.resource.data.resumeFileName is string && request.resource.data.resumeFileName.size() >= 1 && request.resource.data.resumeFileName.size() <= 240 &&
+        request.resource.data.resumeFileType is string && request.resource.data.resumeFileType.size() <= 20 &&
+        (!('resumeBase64' in request.resource.data) || (request.resource.data.resumeBase64 is string && request.resource.data.resumeBase64.size() <= 800000)) &&
+        (!('applicantPhotoBase64' in request.resource.data) || (request.resource.data.applicantPhotoBase64 is string && request.resource.data.applicantPhotoBase64.size() <= 180000)) &&
+        (!('applicationCompleteness' in request.resource.data) || (request.resource.data.applicationCompleteness is int && request.resource.data.applicationCompleteness >= 0 && request.resource.data.applicationCompleteness <= 100)) &&
+        request.resource.data.status == 'new' &&
+        request.resource.data.createdAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(applicationId);
+    }
+
+    // 3. Shared Candidate Registrations & Resume Candidates (PII + Resume — Admin read/list/manage only)
+    match /candidates/{candidateId} {
+      allow get: if isValidId(candidateId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(candidateId) &&
+        request.resource.data.keys().hasAll(['id', 'ownerUid', 'fullName', 'phone', 'sourcePortal', 'createdAt', 'updatedAt']) &&
+        request.resource.data.id == candidateId &&
+        request.resource.data.ownerUid == 'public_job_portal' &&
+        request.resource.data.fullName is string && request.resource.data.fullName.size() >= 1 && request.resource.data.fullName.size() <= 140 &&
+        request.resource.data.phone is string && request.resource.data.phone.size() <= 30 &&
+        (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 160)) &&
+        (!('uploadedFileBase64' in request.resource.data) || (request.resource.data.uploadedFileBase64 is string && request.resource.data.uploadedFileBase64.size() <= 800000)) &&
+        request.resource.data.sourcePortal == 'job_portal' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(candidateId);
+    }
+
+    // 4. Shared Company Requirements (Employer PII — Admin read/list/manage only)
+    match /company_requirements/{requirementId} {
+      allow get: if isValidId(requirementId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(requirementId) &&
+        request.resource.data.keys().hasAll(['id', 'companyName', 'contactPerson', 'phone', 'city', 'postRequired', 'salary', 'vacancyCount', 'jobDescription', 'status', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['id', 'companyName', 'contactPerson', 'phone', 'email', 'city', 'postRequired', 'salary', 'vacancyCount', 'jobDescription', 'status', 'createdAt']) &&
+        request.resource.data.id == requirementId &&
+        request.resource.data.companyName is string && request.resource.data.companyName.size() >= 1 && request.resource.data.companyName.size() <= 180 &&
+        request.resource.data.contactPerson is string && request.resource.data.contactPerson.size() >= 1 && request.resource.data.contactPerson.size() <= 140 &&
+        request.resource.data.phone is string && request.resource.data.phone.size() >= 1 && request.resource.data.phone.size() <= 30 &&
+        (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 160)) &&
+        request.resource.data.city is string && request.resource.data.city.size() >= 1 && request.resource.data.city.size() <= 140 &&
+        request.resource.data.postRequired is string && request.resource.data.postRequired.size() >= 1 && request.resource.data.postRequired.size() <= 180 &&
+        request.resource.data.salary is string && request.resource.data.salary.size() <= 80 &&
+        request.resource.data.vacancyCount is int && request.resource.data.vacancyCount >= 1 && request.resource.data.vacancyCount <= 1000 &&
+        request.resource.data.jobDescription is string && request.resource.data.jobDescription.size() <= 10000 &&
+        request.resource.data.status == 'new' &&
+        request.resource.data.createdAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(requirementId);
+    }
+  }
+}

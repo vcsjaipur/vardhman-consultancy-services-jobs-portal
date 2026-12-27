@@ -27,6 +27,8 @@ import {
   isOfflineOrNetworkError,
   registerOfflineAuthProviders,
 } from './offlineSyncManager';
+import { auth, getFreshIdToken } from '../firebase';
+import { isAdminEmail } from '../constants/adminConfig';
 
 const TOKEN_STORAGE_KEY = 'vcs_candidate_session_token';
 const PROFILE_CACHE_KEY = 'vcs_cached_candidate_profile_v1';
@@ -119,12 +121,63 @@ export function getOrCreateVisitorId(): string {
   }
 }
 
+function isSyntheticStaticToken(token: string | null): boolean {
+  return Boolean(token && token.startsWith('static_'));
+}
+
 export function getStoredToken(): string | null {
   try {
-    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    const raw = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!raw || isSyntheticStaticToken(raw)) return null;
+    return raw;
   } catch {
     return null;
   }
+}
+
+export async function ensureApiAuthToken(forceRefresh = false): Promise<string | null> {
+  const existingToken = getStoredToken();
+  if (existingToken && !forceRefresh) {
+    return existingToken;
+  }
+
+  const freshIdToken = await getFreshIdToken(forceRefresh);
+  if (freshIdToken) {
+    try {
+      const preferredRole: UserRole = isAdminEmail(auth.currentUser?.email)
+        ? 'admin'
+        : 'candidate';
+      const exchangeRes = await fetch(resolveApiUrl('/api/auth/google'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Visitor-Id': getOrCreateVisitorId(),
+        },
+        body: JSON.stringify({ idToken: freshIdToken, preferredRole }),
+      });
+      if (exchangeRes.ok) {
+        const contentType = (exchangeRes.headers.get('content-type') || '').toLowerCase();
+        if (contentType.includes('application/json')) {
+          const data = (await exchangeRes.json().catch(() => ({}))) as {
+            token?: string;
+            candidate?: CandidateProfile;
+          };
+          if (typeof data.token === 'string' && data.token) {
+            setStoredToken(data.token);
+            if (data.candidate) {
+              setCachedCandidateProfile(data.candidate);
+            }
+            return data.token;
+          }
+        }
+      }
+    } catch {
+      // Fallback below: send fresh verified Firebase ID token directly to Portal API
+    }
+    return freshIdToken;
+  }
+
+  return existingToken;
 }
 
 export function getCachedCandidateProfile(): CandidateProfile | null {
@@ -242,13 +295,20 @@ async function apiRequest<T>(
   }
   headers.set('X-Visitor-Id', getOrCreateVisitorId());
   if (includeAuth) {
-    const token = getStoredToken();
+    const token = await ensureApiAuthToken(false);
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
     }
   }
 
-  const response = await fetch(resolveApiUrl(url), { ...options, headers });
+  let response = await fetch(resolveApiUrl(url), { ...options, headers });
+  if (includeAuth && response.status === 401 && auth.currentUser) {
+    const refreshedToken = await ensureApiAuthToken(true);
+    if (refreshedToken) {
+      headers.set('Authorization', `Bearer ${refreshedToken}`);
+      response = await fetch(resolveApiUrl(url), { ...options, headers });
+    }
+  }
   const contentType = (response.headers.get('content-type') || '').toLowerCase();
   if (url.startsWith('/api') && !contentType.includes('application/json')) {
     throw new ApiRequestError(
@@ -786,17 +846,54 @@ export async function fetchAdminApplications(): Promise<JobApplication[]> {
   }));
 }
 
-export async function fetchResumeBlobUrl(resumeId: string): Promise<string> {
-  const token = getStoredToken();
+async function fetchResumeResponseWithFreshAuth(resumeId: string): Promise<Response> {
+  const endpoint = resolveApiUrl(`/api/resumes/${encodeURIComponent(resumeId)}`);
+  // Always refresh Firebase ID token when signed in before fetching a resume PDF
+  let token = auth.currentUser
+    ? await ensureApiAuthToken(true)
+    : await ensureApiAuthToken(false);
+
   if (!token) {
     throw new Error('Please log in as Admin to view this resume.');
   }
-  const response = await fetch(resolveApiUrl(`/api/resumes/${encodeURIComponent(resumeId)}`), {
+
+  let response = await fetch(endpoint, {
     headers: {
       Authorization: `Bearer ${token}`,
     },
   });
+
+  if (response.status === 401 && auth.currentUser) {
+    const retryIdToken = await getFreshIdToken(true);
+    if (retryIdToken && retryIdToken !== token) {
+      token = retryIdToken;
+      response = await fetch(endpoint, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    }
+  }
+
+  return response;
+}
+
+export async function fetchResumeBlobUrl(resumeId: string): Promise<string> {
+  const response = await fetchResumeResponseWithFreshAuth(resumeId);
   if (!response.ok) {
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const errJson = (await response.json().catch(() => ({}))) as { error?: string };
+      if (typeof errJson.error === 'string' && errJson.error.trim()) {
+        throw new Error(errJson.error.trim());
+      }
+    }
+    if (response.status === 404) {
+      throw new Error('Resume file not found on the Portal API server for this record.');
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('Admin session verification failed. Please sign out and sign back in with Google.');
+    }
     throw new Error('Unable to load resume PDF.');
   }
   const blob = await response.blob();
@@ -811,16 +908,15 @@ export async function downloadResumePdf(
   resumeId: string,
   fileName: string
 ): Promise<void> {
-  const token = getStoredToken();
-  if (!token) {
-    throw new Error('Please log in to download your resume.');
-  }
-  const response = await fetch(resolveApiUrl(`/api/resumes/${encodeURIComponent(resumeId)}`), {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
+  const response = await fetchResumeResponseWithFreshAuth(resumeId);
   if (!response.ok) {
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const errJson = (await response.json().catch(() => ({}))) as { error?: string };
+      if (typeof errJson.error === 'string' && errJson.error.trim()) {
+        throw new Error(errJson.error.trim());
+      }
+    }
     throw new Error('Unable to download resume PDF.');
   }
   const blob = await response.blob();

@@ -38,9 +38,14 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Single Admin Email Allowlist — keep in sync with src/constants/adminConfig.ts, server.ts, shared_firestore.rules, and storage.rules
+    function adminEmails() {
+      return ['cvforvcs@gmail.com'];
+    }
+
     function isAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'cvforvcs@gmail.com' ||
+        request.auth.token.email in adminEmails() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }

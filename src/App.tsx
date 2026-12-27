@@ -39,6 +39,7 @@ import {
   isSeoHubPageId,
   type SeoHubPageId,
 } from './constants/seoHubPagesData';
+import { isAdminEmail } from './constants/adminConfig';
 import {
   AdminErrorNotification,
   CandidateProfile,
@@ -66,6 +67,7 @@ import {
   deleteCandidateSearchHistory,
   deleteInsightComment,
   deleteInsightPost,
+  ensureApiAuthToken,
   fetchAdminApplications,
   fetchAdminJobs,
   fetchCurrentCandidate,
@@ -887,7 +889,7 @@ export default function App() {
       restoringGoogleRef.current = true;
       const email = String(firebaseUser.email || '').trim().toLowerCase();
       const targetRole: UserRole =
-        email === 'cvforvcs@gmail.com' ? 'admin' : loginPortalRole || 'candidate';
+        isAdminEmail(email) ? 'admin' : loginPortalRole || 'candidate';
       firebaseUser
         .getIdToken()
         .then((idToken) => loginWithGoogleToken(idToken, targetRole))
@@ -917,7 +919,7 @@ export default function App() {
               email,
               targetRole,
             });
-            if (conflict && email !== 'cvforvcs@gmail.com') {
+            if (conflict && !isAdminEmail(email)) {
               setStoredToken(null);
               await signOut(auth).catch(() => {});
               return;
@@ -985,6 +987,7 @@ export default function App() {
     if (candidate.role === 'admin') {
       setIsLoadingAdminJobs(true);
       setIsLoadingAdminApplications(true);
+      void ensureApiAuthToken(adminSubscriptionRetrySeq > 0).catch(() => {});
       unsubscribers.push(
         subscribeAdminJobsFromFirestore(
           (jobsList) => {
@@ -1723,7 +1726,7 @@ export default function App() {
   const handleOwnerGoogleSignIn = async () => {
     const cred = await signInWithPopup(auth, googleProvider);
     const email = String(cred.user.email || '').trim().toLowerCase();
-    if (!cred.user.emailVerified || email !== 'cvforvcs@gmail.com') {
+    if (!cred.user.emailVerified || !isAdminEmail(email)) {
       await signOut(auth).catch(() => {});
       throw new Error(
         'Access restricted to authorized Google account only.'
@@ -1732,7 +1735,7 @@ export default function App() {
 
     let adminProfile: CandidateProfile | null = null;
     try {
-      const idToken = await cred.user.getIdToken();
+      const idToken = await cred.user.getIdToken(true);
       const res = await loginWithGoogleToken(idToken, 'admin');
       if (res?.candidate?.role === 'admin') {
         adminProfile = res.candidate;
@@ -1795,6 +1798,10 @@ export default function App() {
   };
 
   const handleRetryAdminSubscriptions = async () => {
+    if (auth.currentUser) {
+      await auth.currentUser.getIdToken(true).catch(() => null);
+      await ensureApiAuthToken(true).catch(() => null);
+    }
     setAdminSubscriptionRetrySeq((seq) => seq + 1);
     await Promise.all([loadAdminJobsList(), loadApprovedJobs()]);
   };

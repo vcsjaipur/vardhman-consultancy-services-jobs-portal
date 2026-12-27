@@ -1,0 +1,61 @@
+rules_version = '2';
+
+// Firebase Storage Rules for JobsNia.com
+// Bucket: gen-lang-client-0995205990.firebasestorage.app
+// Paste in Firebase Console -> Storage -> Rules -> Publish.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny catch-all
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Single Admin Email Allowlist — keep in sync with firestore.rules, shared_firestore.rules, server.ts, and src/constants/adminConfig.ts
+    function adminEmails() {
+      return ['cvforvcs@gmail.com'];
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email in adminEmails()
+      );
+    }
+
+    function isValidResumeUpload() {
+      return request.resource.size <= 10 * 1024 * 1024 && (
+        request.resource.contentType == 'application/pdf' ||
+        request.resource.contentType == 'application/msword' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+    }
+
+    // Website & Portal resumes: Admin read-only, validated resume uploads allowed
+    match /websiteResumes/{fileName} {
+      allow read: if isAdmin();
+      allow create: if isValidResumeUpload();
+      allow update, delete: if isAdmin();
+    }
+
+    match /resumes/{fileName} {
+      allow read: if isAdmin();
+      allow create: if isValidResumeUpload();
+      allow update, delete: if isAdmin();
+    }
+
+    // User-owned resume folder: owner or Admin read/write
+    match /resumes/{userId}/{fileName} {
+      allow read: if isAdmin() || (isVerifiedUser() && request.auth.uid == userId);
+      allow create: if isVerifiedUser() && request.auth.uid == userId && isValidResumeUpload();
+      allow update, delete: if isAdmin() || (isVerifiedUser() && request.auth.uid == userId);
+    }
+  }
+}

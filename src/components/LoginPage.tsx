@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
+import { isAdminEmail } from '../constants/adminConfig';
 import { CandidateProfile, UserRole } from '../types/portal';
 import {
   AccountStatusResponse,
@@ -200,10 +201,10 @@ export function LoginPage({
       const cred = await signInWithPopup(auth, googleProvider);
       const email = normalizeEmailInput(cred.user.email || '');
       const effectiveRole: UserRole =
-        email === 'cvforvcs@gmail.com' ? 'admin' : portalRole;
+        isAdminEmail(email) ? 'admin' : portalRole;
       let signedInUser: CandidateProfile | null = null;
       try {
-        const idToken = await cred.user.getIdToken();
+        const idToken = await cred.user.getIdToken(true);
         const res = await loginWithGoogleToken(idToken, effectiveRole);
         signedInUser = res.candidate;
       } catch (backendErr) {
@@ -226,7 +227,7 @@ export function LoginPage({
             email,
             targetRole: effectiveRole,
           });
-          if (conflict && email !== 'cvforvcs@gmail.com') {
+          if (conflict && !isAdminEmail(email)) {
             setStoredToken(null);
             await signOut(auth).catch(() => {});
             setError(conflict.message);
@@ -237,7 +238,7 @@ export function LoginPage({
             cred.user,
             effectiveRole
           );
-          setStoredToken(`static_google_${signedInUser.id}`);
+          setStoredToken(null);
           setCachedCandidateProfile(signedInUser);
         } else {
           throw backendErr;

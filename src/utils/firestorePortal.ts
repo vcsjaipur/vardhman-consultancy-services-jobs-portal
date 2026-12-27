@@ -33,6 +33,7 @@ import {
 } from '../types/portal';
 import { buildFirestoreSubscriptionError } from './adminErrorTracker';
 import { CONFIDENTIAL_COMPANY_LABEL } from './jobHelpers';
+import { isAdminEmail } from '../constants/adminConfig';
 
 export const JOBS_PER_PAGE = 20;
 
@@ -337,7 +338,7 @@ export async function createJobInFirestore(
 
   const jobId = sanitizeId(input.jobId);
   const employerUid = sanitizeId(currentUser.uid);
-  const isAdminUser = currentUser.email?.toLowerCase() === 'cvforvcs@gmail.com';
+  const isAdminUser = isAdminEmail(currentUser.email);
   let globalAutoApprove = false;
   try {
     globalAutoApprove = await fetchGlobalAutoApproveSetting();
@@ -841,7 +842,7 @@ export async function resolveGoogleUserProfileFromFirestore(
 
   const existingRoleRaw = String(existingData?.role || '').toLowerCase();
   if (
-    email !== 'cvforvcs@gmail.com' &&
+    !isAdminEmail(email) &&
     (existingRoleRaw === 'employer' || existingRoleRaw === 'candidate') &&
     existingRoleRaw !== preferredRole
   ) {
@@ -852,7 +853,7 @@ export async function resolveGoogleUserProfileFromFirestore(
   }
 
   const resolvedRole: UserRole =
-    email === 'cvforvcs@gmail.com'
+    isAdminEmail(email)
       ? 'admin'
       : existingRoleRaw === 'employer' || existingRoleRaw === 'candidate'
         ? (existingRoleRaw as UserRole)
