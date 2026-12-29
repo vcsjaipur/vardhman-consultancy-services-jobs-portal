@@ -562,6 +562,167 @@ export async function syncApprovedJobsToPublicInFirestore(
   return synced;
 }
 
+export interface SeoJobsBatchItem {
+  id: string;
+  title: string;
+  designation: string;
+  location: string;
+  experience: string;
+  salary: string;
+  jobType: string;
+  qualification?: string;
+  skills: string[];
+  openings: number;
+  lastDateToApply: string;
+  description: string;
+}
+
+export interface SeoJobsBatchResult {
+  total: number;
+  publishedPrimary: number;
+  publishedShared: number;
+  skippedPrimary: number;
+  skippedShared: number;
+  failedPrimary: number;
+  failedShared: number;
+  firstError?: string;
+}
+
+export async function publishCuratedSeoJobsBatch(
+  items: readonly SeoJobsBatchItem[],
+  onProgress?: (completed: number, total: number) => void,
+  publishToShared?: (item: SeoJobsBatchItem) => Promise<'created' | 'skipped'>
+): Promise<SeoJobsBatchResult> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified || !isAdminEmail(currentUser.email)) {
+    throw new Error('Verified Owner/Admin Google session (cvforvcs@gmail.com) is required.');
+  }
+
+  const employerUid = sanitizeId(currentUser.uid);
+  const postedAt = new Date().toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  const result: SeoJobsBatchResult = {
+    total: items.length,
+    publishedPrimary: 0,
+    publishedShared: 0,
+    skippedPrimary: 0,
+    skippedShared: 0,
+    failedPrimary: 0,
+    failedShared: 0,
+  };
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const jobId = sanitizeId(item.id);
+    const normalizedSkills = normalizeSkillsArray(item.skills);
+    const openingsCount = Math.max(1, Math.min(500, Math.floor(Number(item.openings) || 1)));
+    const cleanQualification = trimToMax(item.qualification, 200);
+
+    // 1. Primary DB (/jobs + /public_jobs) atomically
+    try {
+      const jobRef = doc(db, 'jobs', jobId);
+      const publicRef = doc(db, 'public_jobs', jobId);
+      const [jobSnap, publicSnap] = await Promise.all([
+        getDoc(jobRef),
+        getDoc(publicRef),
+      ]);
+
+      if (jobSnap.exists() && publicSnap.exists()) {
+        result.skippedPrimary += 1;
+      } else {
+        const batch = writeBatch(db);
+
+        if (!jobSnap.exists()) {
+          const jobDocData: Record<string, unknown> = {
+            id: jobId,
+            employerUid,
+            company: 'Vardhman Consultancy Services Client Mandate',
+            companyMasked: CONFIDENTIAL_COMPANY_LABEL,
+            recruiterName: 'Vardhman Consultancy Services Hiring Desk',
+            recruiterEmail: 'info@vardhmanconsultancy.com',
+            title: trimToMax(item.title, 180),
+            designation: trimToMax(item.designation || item.title, 140),
+            location: trimToMax(item.location, 140),
+            experience: trimToMax(item.experience, 80),
+            salary: trimToMax(item.salary, 80),
+            jobType: trimToMax(item.jobType, 60, 'Full-Time'),
+            skills: normalizedSkills,
+            description: trimToMax(item.description, 10000),
+            openings: openingsCount,
+            lastDateToApply: trimToMax(item.lastDateToApply, 40, '2027-03-31'),
+            postedAt: trimToMax(postedAt, 40),
+            status: 'Approved',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (cleanQualification) {
+            jobDocData.qualification = cleanQualification;
+          }
+          batch.set(jobRef, jobDocData);
+        }
+
+        if (!publicSnap.exists()) {
+          const publicDocData: Record<string, unknown> = {
+            id: jobId,
+            employerUid,
+            companyMasked: CONFIDENTIAL_COMPANY_LABEL,
+            title: trimToMax(item.title, 180),
+            designation: trimToMax(item.designation || item.title, 140),
+            location: trimToMax(item.location, 140),
+            experience: trimToMax(item.experience, 80),
+            salary: trimToMax(item.salary, 80),
+            jobType: trimToMax(item.jobType, 60, 'Full-Time'),
+            skills: normalizedSkills,
+            description: trimToMax(item.description, 10000),
+            openings: openingsCount,
+            lastDateToApply: trimToMax(item.lastDateToApply, 40, '2027-03-31'),
+            postedAt: trimToMax(postedAt, 40),
+            status: 'Approved',
+            createdAt: serverTimestamp(),
+          };
+          if (cleanQualification) {
+            publicDocData.qualification = cleanQualification;
+          }
+          batch.set(publicRef, publicDocData);
+        }
+
+        await batch.commit();
+        result.publishedPrimary += 1;
+      }
+    } catch (err) {
+      result.failedPrimary += 1;
+      if (!result.firstError) {
+        result.firstError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    // 2. Shared DB (/jobs) if callback supplied
+    if (publishToShared) {
+      try {
+        const outcome = await publishToShared(item);
+        if (outcome === 'created') {
+          result.publishedShared += 1;
+        } else {
+          result.skippedShared += 1;
+        }
+      } catch (err) {
+        result.failedShared += 1;
+        if (!result.firstError) {
+          result.firstError = err instanceof Error ? err.message : String(err);
+        }
+      }
+    }
+
+    onProgress?.(i + 1, items.length);
+  }
+
+  return result;
+}
+
 export function subscribeEmployerJobsFromFirestore(
   employerUid: string,
   onUpdate: (jobs: JobListing[]) => void

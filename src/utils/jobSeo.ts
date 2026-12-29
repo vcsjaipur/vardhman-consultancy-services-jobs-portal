@@ -497,6 +497,34 @@ const CITY_TO_INDIAN_STATE: Record<string, string> = {
   bikaner: 'Rajasthan',
   alwar: 'Rajasthan',
   bhilwara: 'Rajasthan',
+  sikar: 'Rajasthan',
+  'sri ganganagar': 'Rajasthan',
+  sriganganagar: 'Rajasthan',
+  pali: 'Rajasthan',
+  bharatpur: 'Rajasthan',
+  chittorgarh: 'Rajasthan',
+  barmer: 'Rajasthan',
+  nagaur: 'Rajasthan',
+  hanumangarh: 'Rajasthan',
+  jhunjhunu: 'Rajasthan',
+  beawar: 'Rajasthan',
+  kishangarh: 'Rajasthan',
+  tonk: 'Rajasthan',
+  churu: 'Rajasthan',
+  'sawai madhopur': 'Rajasthan',
+  bundi: 'Rajasthan',
+  jhalawar: 'Rajasthan',
+  banswara: 'Rajasthan',
+  dungarpur: 'Rajasthan',
+  rajsamand: 'Rajasthan',
+  dausa: 'Rajasthan',
+  baran: 'Rajasthan',
+  karauli: 'Rajasthan',
+  dholpur: 'Rajasthan',
+  jalore: 'Rajasthan',
+  sirohi: 'Rajasthan',
+  pratapgarh: 'Rajasthan',
+  jaisalmer: 'Rajasthan',
   mumbai: 'Maharashtra',
   pune: 'Maharashtra',
   nagpur: 'Maharashtra',
@@ -917,19 +945,21 @@ function parseEducationRequirements(
 
   let credentialCategory = '';
   if (
-    /(m\.?\s*pharm|pharm\.?\s*d|m\.?\s*sc|m\.?\s*tech|mba|md\b|ms\b|dnb|phd|pgdm|post\s*grad)/i.test(
+    /(m\.?\s*pharm|pharm\.?\s*d|m\.?\s*sc|m\.?\s*tech|m\.?\s*com|mba|md\b|ms\b|dnb|phd|pgdm|post\s*grad|chartered\s*accountant|\bca\b)/i.test(
       lower
     )
   ) {
     credentialCategory = 'postgraduate degree';
   } else if (
-    /(b\.?\s*pharm|b\.?\s*sc|b\.?\s*tech|b\.?\s*e\b|bachelor|graduate|mbbs|bds|bams|bhms|bba|b\.?\s*com)/i.test(
+    /(b\.?\s*pharm|b\.?\s*sc|b\.?\s*tech|b\.?\s*e\b|bachelor|graduate|mbbs|bds|bams|bhms|bba|b\.?\s*com|bmlt|bott)/i.test(
       lower
     )
   ) {
     credentialCategory = 'bachelor degree';
-  } else if (/(d\.?\s*pharm|diploma|gnm|anm|associate)/i.test(lower)) {
+  } else if (/(d\.?\s*pharm|diploma|gnm|anm|dmlt|drt|dot\b|associate)/i.test(lower)) {
     credentialCategory = 'associate degree';
+  } else if (/(12th|10th|high\s*school|higher\s*secondary|gda\b)/i.test(lower)) {
+    credentialCategory = 'high school';
   }
 
   if (!credentialCategory) return undefined;
@@ -944,7 +974,7 @@ function inferJobIndustry(job: JobListing): string {
   if (/(doctor|mbbs|md |ms |dnb|cardiolog|oncolog|radiolog|patholog|surgeon|physician|bams|bhms|dentist)/.test(text)) {
     return 'Medical & Healthcare';
   }
-  if (/(nurse|nursing|hospital|icu|nic|picu|ot tech|paramedical|nabh|pharmacist|physiotherap)/.test(text)) {
+  if (/(nurse|nursing|gnm|anm|hospital|icu|nic|picu|ot tech|paramedical|dmlt|bmlt|drt|x-ray|radiograph|medical coding|home care|patient care|gda|ward boy|nabh|pharmacist|physiotherap)/.test(text)) {
     return 'Hospital & Healthcare Services';
   }
   if (

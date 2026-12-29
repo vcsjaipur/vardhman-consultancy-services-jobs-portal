@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { isAdminEmail } from '../constants/adminConfig';
 import { VCS_TERMS_DOCUMENT } from '../constants/jobSeekerTerms';
+import { RAJASTHAN_SEO_JOBS_CATALOG } from '../constants/rajasthanSeoJobsCatalog';
 import {
   AdminEmailStatusResponse,
   AdminErrorNotification,
@@ -64,7 +65,11 @@ import {
   retryQueuedAdminEmails,
   sendAdminTestEmail,
 } from '../utils/candidateApi';
-import { JOBS_PER_PAGE, SiteVisitorStats } from '../utils/firestorePortal';
+import {
+  JOBS_PER_PAGE,
+  publishCuratedSeoJobsBatch,
+  SiteVisitorStats,
+} from '../utils/firestorePortal';
 import {
   base64ToPdfBlobUrl,
   CONFIDENTIAL_COMPANY_LABEL,
@@ -72,6 +77,7 @@ import {
 } from '../utils/jobHelpers';
 import { downloadOfflineDataJson } from '../utils/offlineSyncManager';
 import {
+  createSharedActiveJobIfMissing,
   fetchSharedResumeAsset,
   SharedClientQueryRecord,
   SharedCompanyRequirementRecord,
@@ -191,6 +197,8 @@ export function AdminDashboardPage({
   const [ownerAuthError, setOwnerAuthError] = useState('');
   const [isTogglingAutoApprove, setIsTogglingAutoApprove] = useState(false);
   const [isSyncingApproved, setIsSyncingApproved] = useState(false);
+  const [isPublishingSeoBatch, setIsPublishingSeoBatch] = useState(false);
+  const [seoBatchProgress, setSeoBatchProgress] = useState('');
   const [syncNotice, setSyncNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [isErrorTrackerOpen, setIsErrorTrackerOpen] = useState(false);
@@ -1008,6 +1016,65 @@ export function AdminDashboardPage({
     }
   };
 
+  const handlePublishRajasthanSeoJobs = async () => {
+    if (!isAdminEmail(candidate?.email)) return;
+    setActionError('');
+    setSyncNotice('');
+    setIsPublishingSeoBatch(true);
+    setSeoBatchProgress(`0/${RAJASTHAN_SEO_JOBS_CATALOG.length}`);
+    try {
+      const result = await publishCuratedSeoJobsBatch(
+        RAJASTHAN_SEO_JOBS_CATALOG,
+        (completed, total) => setSeoBatchProgress(`${completed}/${total}`),
+        (item) =>
+          createSharedActiveJobIfMissing({
+            id: item.id,
+            jobTitle: item.title,
+            clientName: CONFIDENTIAL_COMPANY_LABEL,
+            location: item.location,
+            experience: item.experience,
+            salary: item.salary,
+            skills: item.skills,
+            jobDescription: item.description,
+            openingsCount: item.openings,
+            lastDate: item.lastDateToApply,
+            targetPortal: 'jobsnia',
+          })
+      );
+
+      const summaryParts = [
+        `Primary DB: ${result.publishedPrimary} published, ${result.skippedPrimary} already existed`,
+        `Shared DB: ${result.publishedShared} published, ${result.skippedShared} already existed`,
+      ];
+      if (result.failedPrimary > 0 || result.failedShared > 0) {
+        summaryParts.push(
+          `Failed (Primary: ${result.failedPrimary}, Shared: ${result.failedShared})`
+        );
+        setActionError(
+          result.firstError
+            ? `Some jobs could not be published: ${result.firstError}`
+            : 'Some jobs failed to publish. Please verify Owner Google sign-in and retry.'
+        );
+      }
+      setSyncNotice(
+        `Rajasthan SEO Jobs Batch (${result.total} roles) complete — ${summaryParts.join(' · ')}. Manual Approval remains unchanged.`
+      );
+    } catch (err) {
+      const diagnostic = reportDiagnosticError({
+        feedKey: 'admin-publish-rajasthan-seo-jobs',
+        sourceLabel: 'Publish Rajasthan SEO Jobs',
+        database: 'primary',
+        operationType: 'write',
+        path: 'jobs',
+        error: err,
+      });
+      setActionError(diagnostic.friendlyMessage);
+    } finally {
+      setIsPublishingSeoBatch(false);
+      setSeoBatchProgress('');
+    }
+  };
+
   const handleExportOwnerCsv = () => {
     downloadOwnerActivityCsv({
       applications: combinedJobseekers.map((j) => j.app),
@@ -1367,6 +1434,19 @@ export function AdminDashboardPage({
                     className="min-h-[42px] px-4 py-2 rounded-xl bg-[#062856] hover:bg-[#041C3F] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
                   >
                     {isSyncingApproved ? 'Publishing...' : 'Publish Approved Jobs'}
+                  </button>
+                )}
+
+                {isAdminEmail(candidate?.email) && (
+                  <button
+                    type="button"
+                    disabled={isPublishingSeoBatch}
+                    onClick={handlePublishRajasthanSeoJobs}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0A8E43] hover:bg-[#087537] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    {isPublishingSeoBatch
+                      ? `Posting SEO Jobs (${seoBatchProgress || '...'})`
+                      : `Post Rajasthan SEO Jobs (${RAJASTHAN_SEO_JOBS_CATALOG.length})`}
                   </button>
                 )}
 

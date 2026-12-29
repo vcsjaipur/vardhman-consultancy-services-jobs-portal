@@ -283,6 +283,76 @@ export async function fetchSharedJobById(
   }
 }
 
+export interface SharedActiveJobInput {
+  id: string;
+  jobTitle: string;
+  clientName?: string;
+  location: string;
+  experience: string;
+  salary: string;
+  skills: string | string[];
+  jobDescription: string;
+  openingsCount?: number;
+  lastDate: string;
+  targetPortal?: 'jobsnia' | 'jobsnath' | 'both';
+}
+
+export async function createSharedActiveJobIfMissing(
+  input: SharedActiveJobInput
+): Promise<'created' | 'skipped'> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error('Verified owner Google session required to publish Shared DB jobs.');
+  }
+
+  const jobId = String(input.id || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  if (!jobId) {
+    throw new Error('Invalid job ID for Shared DB publish.');
+  }
+
+  const docRef = doc(sharedDb, 'jobs', jobId);
+  const existingSnap = await getDoc(docRef);
+  if (existingSnap.exists()) {
+    return 'skipped';
+  }
+
+  const skillsStr = (
+    Array.isArray(input.skills) ? input.skills.join(', ') : String(input.skills || '')
+  )
+    .trim()
+    .slice(0, 1000) || 'Relevant Experience';
+  const openingsCount = Math.max(
+    1,
+    Math.min(500, Math.floor(Number(input.openingsCount) || 1))
+  );
+
+  const payload = {
+    id: jobId,
+    ownerUid: String(currentUser.uid).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128),
+    jobTitle: trimToMax(input.jobTitle, 180, 'Job Opening'),
+    clientName: trimToMax(input.clientName, 160, CONFIDENTIAL_COMPANY_LABEL),
+    location: trimToMax(input.location, 160, 'Jaipur, Rajasthan'),
+    experience: trimToMax(input.experience, 80, 'As per JD'),
+    salary: trimToMax(input.salary, 80, 'Negotiable'),
+    skills: skillsStr,
+    jobDescription: trimToMax(input.jobDescription, 10000, 'Details available on request.'),
+    openingsCount,
+    lastDate: trimToMax(input.lastDate, 40, '2027-03-31'),
+    status: 'active',
+    targetPortal: input.targetPortal || 'jobsnia',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(docRef, payload);
+    return 'created';
+  } catch (error) {
+    logSharedFirestoreFailure(error, OperationType.CREATE, `jobs/${jobId}`);
+    throw error;
+  }
+}
+
 export interface SharedCandidateSubmissionInput {
   name: string;
   email: string;
